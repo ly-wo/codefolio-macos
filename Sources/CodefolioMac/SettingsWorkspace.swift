@@ -18,6 +18,7 @@ struct SettingsWorkspace: View {
   @State private var availableSize = SettingsWindowInfo.availableSize(for: nil)
 
   private var activePage: Page { Page(rawValue: navigation.settingsPage) ?? .advanced }
+  private var showingUpdates: Bool { navigation.settingsPage == "updates" }
   private var shouldAnimate: Bool { animateTransitions && !reduceMotion }
   private var palette: WorkspacePalette { WorkspacePalette(scheme: scheme, interface: theme?.overrides ?? ThemeInterface()) }
 
@@ -51,18 +52,18 @@ struct SettingsWorkspace: View {
       .layoutPriority(1)
       Divider()
       Group {
-        if navigation.settingsPage == "updates" {
+        if showingUpdates {
           UpdateSettings(updates: updates)
+            .scrollContentBackground(.hidden)
         } else {
           ScrollView {
             pageContent
               .frame(maxWidth: .infinity, alignment: .leading)
               .padding(.horizontal, 20)
               .padding(.top, activePage == .general ? 19 : 16)
-              .padding(.bottom, activePage == .general ? 30 : 16)
+              .padding(.bottom, activePage == .general ? 18 : 16)
           }
           .id(activePage)
-          .background(palette.canvas)
         }
       }
       .keyframeAnimator(initialValue: 1.0, trigger: navigation.settingsPage) { [shouldAnimate] content, opacity in
@@ -76,9 +77,10 @@ struct SettingsWorkspace: View {
     .frame(maxHeight: availableSize.height)
     .fixedSize(horizontal: false, vertical: true)
     .modifier(SettingsHeightTransition(animate: shouldAnimate))
-    .background(palette.canvas)
+    // Paint the full animated height even after the form has adopted its new size.
+    .background(showingUpdates ? Color(nsColor: .windowBackgroundColor) : palette.canvas)
     .tint(palette.accent)
-    .background(SettingsWindowInfo(title: navigation.settingsPage == "updates" ? "版本更新" : activePage.title) { size in
+    .background(SettingsWindowInfo(title: showingUpdates ? "版本更新" : activePage.title) { size in
       if size != availableSize { availableSize = size }
     })
     .onAppear { tools.attach(model) }
@@ -266,17 +268,22 @@ private struct GeneralPreferences: View {
   @State private var error: String?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 18) {
+    VStack(alignment: .leading, spacing: 16) {
       PreferenceRow("启动") {
         VStack(alignment: .leading, spacing: 5) {
           Toggle("登录时启动 Codefolio", isOn: Binding(get: { launchesAtLogin }, set: setLogin))
           if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
         }
       }
-      PreferenceRow("边栏") {
-        VStack(alignment: .leading, spacing: 6) {
-          Toggle("显示资料库边栏", isOn: $sidebar)
-          Toggle("自动排序文件夹和智能分组", isOn: $autoSort)
+      VStack(alignment: .leading, spacing: 6) {
+        PreferenceRow("边栏") {
+          VStack(alignment: .leading, spacing: 6) {
+            Toggle("显示资料库边栏", isOn: $sidebar)
+            Toggle("自动排序文件夹和智能分组", isOn: $autoSort)
+          }
+        }
+        PreferenceRow("设置窗口") {
+          Toggle("平滑过渡动画", isOn: $animateTransitions)
         }
       }
       PreferenceRow("片段列表") {
@@ -324,24 +331,13 @@ private struct GeneralPreferences: View {
       VStack(alignment: .leading, spacing: 9) {
         PreferenceRow("快速查找") { ShortcutRecorder(shortcuts: shortcuts, action: .quick, labelWidth: 105) }
         PreferenceRow("显示主窗口") {
-          ViewThatFits(in: .horizontal) {
-            HStack(spacing: 24) { windowControls }
-            VStack(alignment: .leading, spacing: 8) { windowControls }
-          }
+          ShortcutRecorder(shortcuts: shortcuts, action: .library, labelWidth: 105)
         }
       }
     }
     .onAppear {
       if tags == .hidden { showTags = false; tags = .all }
       launchesAtLogin = SMAppService.mainApp.status == .enabled }
-  }
-
-  @ViewBuilder private var windowControls: some View {
-    ShortcutRecorder(shortcuts: shortcuts, action: .library, labelWidth: 105)
-    HStack(spacing: 8) {
-      Text("设置窗口:")
-      Toggle("平滑过渡动画", isOn: $animateTransitions)
-    }
   }
 
   private func setLogin(_ value: Bool) {
