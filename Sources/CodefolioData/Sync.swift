@@ -131,20 +131,77 @@ public final class LibraryModel: ObservableObject {
 
   public init(service: String, path: URL? = nil) {
     self.service = service
-    defaultLibraryURL = path ?? URL.applicationSupportDirectory.appending(path: "Codefolio Native/library.json")
+    let directory = URL.applicationSupportDirectory.appending(path: "Codefolio Native", directoryHint: .isDirectory)
+    let defaultFile = directory.appending(path: "main.codefoliodb")
+    defaultLibraryURL = path.map(Self.databaseURL) ?? defaultFile
     locationKey = path == nil ? service + ".libraryLocation" : nil
     let savedPath = locationKey.flatMap { UserDefaults.standard.string(forKey: $0) }
-    libraryURL = savedPath.map { URL(fileURLWithPath: $0) } ?? defaultLibraryURL
+    let files = FileManager.default
+    let legacy = directory.appending(path: "library.json")
+    let selected = savedPath.map { URL(fileURLWithPath: $0) } ?? path ??
+      (!files.fileExists(atPath: defaultFile.path) && files.fileExists(atPath: legacy.path) ? legacy : defaultFile)
+    libraryURL = selected
     do {
-      if savedPath != nil, !FileManager.default.fileExists(atPath: libraryURL.path) {
-        throw CocoaError(.fileNoSuchFile)
+      let exists = files.fileExists(atPath: selected.path)
+      if savedPath != nil && !exists { throw CocoaError(.fileNoSuchFile) }
+      let destination = Self.databaseURL(selected)
+      if selected.pathExtension.lowercased() == "json", exists {
+        let old = try Ledger.load(at: selected)
+        if files.fileExists(atPath: destination.path) {
+          // A previous launch may have finished the conversion before recording the new location.
+          var restored = try LibraryDatabase.read(destination)
+          let revision = restored.diskRevision
+          restored.diskRevision = nil
+          guard restored == old else { throw CocoaError(.fileWriteFileExists) }
+          restored.diskRevision = revision
+          ledger = restored
+        } else {
+          ledger = try LibraryDatabase.create(old, at: destination)
+        }
+      } else if files.fileExists(atPath: destination.path) {
+        ledger = try LibraryDatabase.read(destination)
+      } else {
+        ledger = try LibraryDatabase.create(Ledger(), at: destination)
       }
-      ledger = try Ledger.load(at: libraryURL)
-    }
-    catch {
+      remember(destination)
+    } catch {
       readable = false
-      self.error = "资料库读取失败。请保留原文件，检查本机存储。"
+      self.error = "无法打开资料库。" + error.localizedDescription
     }
+  }
+
+  private static func databaseURL(_ url: URL) -> URL {
+    guard url.pathExtension.lowercased() == "json" else { return url }
+    if url.lastPathComponent == "library.json" {
+      return url.deletingLastPathComponent().appending(path: "main.codefoliodb")
+    }
+    return url.deletingPathExtension().appendingPathExtension(Ledger.fileExtension)
+  }
+
+  private func remember(_ url: URL) {
+    if let locationKey { UserDefaults.standard.set(url.path, forKey: locationKey) }
+    libraryURL = url
+  }
+
+  public func openLibrary(at url: URL) throws {
+    guard !busy else { throw CocoaError(.fileLocking) }
+    guard url.isFileURL, url.pathExtension.lowercased() == Ledger.fileExtension else {
+      throw LibraryDatabase.Failure.invalid
+    }
+    var loaded = try LibraryDatabase.read(url)
+    if url.standardizedFileURL != libraryURL.standardizedFileURL, loaded.syncDisabled != true,
+       loaded.webDAV != nil || loaded.endpoint != nil {
+      // A portable document cannot authorize using this Mac's credentials with an endpoint it supplied.
+      let previous = loaded
+      loaded.syncDisabled = true
+      try loaded.write(at: url, previous: previous)
+    }
+    readable = true
+    requested = false
+    error = nil
+    syncError = nil
+    ledger = loaded
+    remember(url.standardizedFileURL)
   }
 
   public var entries: [Entry] {
@@ -159,7 +216,7 @@ public final class LibraryModel: ObservableObject {
     guard readable else { throw CocoaError(.fileReadCorruptFile) }
     var draft = ledger
     try change(&draft)
-    try draft.write(at: libraryURL)
+    try draft.write(at: libraryURL, previous: ledger)
     ledger = draft
   }
 
@@ -256,16 +313,8 @@ public final class LibraryModel: ObservableObject {
     let manager = FileManager.default
     guard !manager.fileExists(atPath: target.path) else { throw CocoaError(.fileWriteFileExists) }
     try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-    if manager.fileExists(atPath: libraryURL.path) {
-      try manager.moveItem(at: libraryURL, to: target)
-    } else {
-      try Ledger.encode(ledger).write(to: target, options: .withoutOverwriting)
-    }
-    if let locationKey {
-      if target == defaultLibraryURL { UserDefaults.standard.removeObject(forKey: locationKey) }
-      else { UserDefaults.standard.set(target.path, forKey: locationKey) }
-    }
-    libraryURL = target
+    try manager.moveItem(at: libraryURL, to: target)
+    remember(target)
   }
 
   public func restoreBackup(_ data: Data) throws -> Int {

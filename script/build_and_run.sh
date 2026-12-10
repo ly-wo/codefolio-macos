@@ -5,8 +5,8 @@ output="${CODEFOLIO_MAC_OUTPUT_DIR:-$root/dist}"
 app="$output/Codefolio.app"
 name=CodefolioMac
 bundle=app.codefolio.native.mac
-version="${CODEFOLIO_MAC_VERSION:-2.5.2}"
-build="${CODEFOLIO_MAC_BUILD:-34}"
+version="${CODEFOLIO_MAC_VERSION:-2.9.0}"
+build="${CODEFOLIO_MAC_BUILD:-38}"
 identity="${CODEFOLIO_CODESIGN_IDENTITY:--}"
 feed="${CODEFOLIO_UPDATE_FEED_URL:-}"
 public_key="${CODEFOLIO_UPDATE_PUBLIC_KEY:-$(cat "$root/resources/UpdatePublicKey.txt")}"
@@ -42,6 +42,7 @@ install -m 0644 "$root/resources/Codefolio.icns" "$staged_app/Contents/Resources
 install -m 0755 "$bin" "$staged_app/Contents/MacOS/$name"
 install -m 0755 "$(dirname "$bin")/codefolio" "$staged_app/Contents/Helpers/"
 ditto "$(dirname "$bin")/ZIPFoundation_ZIPFoundation.bundle" "$staged_app/Contents/Resources/ZIPFoundation_ZIPFoundation.bundle"
+ditto "$root/plugins" "$staged_app/Contents/Resources/Plugins"
 bash "$root/script/package_launchers.sh" "$staged_app/Contents/Resources/Launchers"
 embedded="$staged_app/Contents/Frameworks/Sparkle.framework"
 ditto "$framework" "$embedded"
@@ -64,6 +65,11 @@ cat >"$plist" <<PLIST
   </dict></array>
   <key>CFBundleDocumentTypes</key>
   <array><dict>
+    <key>CFBundleTypeName</key><string>Codefolio Library</string>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Owner</string>
+    <key>LSItemContentTypes</key><array><string>app.codefolio.library</string></array>
+  </dict><dict>
     <key>CFBundleTypeName</key><string>Codefolio Library Backup</string>
     <key>CFBundleTypeRole</key><string>Viewer</string>
     <key>LSHandlerRank</key><string>Owner</string>
@@ -79,11 +85,19 @@ cat >"$plist" <<PLIST
   <key>SUAllowsAutomaticUpdates</key><false/>
   <key>SUVerifyUpdateBeforeExtraction</key><true/>
   <key>SURequireSignedFeed</key><true/>
+  <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
   <key>UTExportedTypeDeclarations</key>
   <array><dict>
     <key>UTTypeIdentifier</key><string>app.codefolio.snippet-identifiers</string>
     <key>UTTypeConformsTo</key><array><string>public.data</string></array>
     <key>UTTypeDescription</key><string>Codefolio snippet identifiers</string>
+  </dict><dict>
+    <key>UTTypeIdentifier</key><string>app.codefolio.library</string>
+    <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+    <key>UTTypeDescription</key><string>Codefolio Library</string>
+    <key>UTTypeTagSpecification</key><dict>
+      <key>public.filename-extension</key><array><string>codefoliodb</string></array>
+    </dict>
   </dict><dict>
     <key>UTTypeIdentifier</key><string>app.codefolio.library-backup</string>
     <key>UTTypeConformsTo</key><array><string>public.zip-archive</string></array>

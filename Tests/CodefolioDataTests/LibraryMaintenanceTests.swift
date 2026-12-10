@@ -30,7 +30,7 @@ final class LibraryMaintenanceTests: XCTestCase {
   func testMovingLibraryPreservesOutboxAndKeepsFilesOnDestinationCollision() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: identifier())
     defer { try? FileManager.default.removeItem(at: folder) }
-    let initial = folder.appending(path: "library.json")
+    let initial = folder.appending(path: "main.codefoliodb")
     let model = LibraryModel(service: "app.codefolio.tests.move", path: initial)
     let entry = Entry(title: "Move this entry")
     XCTAssertTrue(model.save(entry))

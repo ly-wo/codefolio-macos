@@ -6,6 +6,7 @@ let package = Package(
   platforms: [.macOS(.v14)],
   products: [
     .executable(name: "CodefolioMac", targets: ["CodefolioMac"]),
+    .executable(name: "codefolio-release", targets: ["CodefolioRelease"]),
     .executable(name: "codefolio", targets: ["CodefolioCLI"]),
   ],
   dependencies: [.package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.20")],
@@ -21,6 +22,7 @@ let package = Package(
       dependencies: ["CodefolioData", "Sparkle"],
       linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
     ),
+    .executableTarget(name: "CodefolioRelease", dependencies: ["CodefolioData"]),
     .executableTarget(name: "CodefolioCLI", dependencies: ["CodefolioData"]),
     .testTarget(name: "CodefolioDataTests", dependencies: ["CodefolioData", .product(name: "ZIPFoundation", package: "ZIPFoundation")]),
   ]

@@ -16,12 +16,18 @@ private struct Backup: Codable {
   var entries: [Entry]
 }
 
-public struct Ledger: Codable {
+public struct Ledger: Codable, Equatable {
+  public static let fileExtension = "codefoliodb"
+  var diskRevision: String?
+  enum CodingKeys: String, CodingKey {
+    case entries, queue, cursor, library, endpoint, webDAV, syncPaused, syncDisabled, lastSync
+  }
+
   public static let maximumAttachmentBytes = 1_048_576
   public static let maximumEntryBytes = 6_291_456
 
-  public private(set) var entries: [String: Entry] = [:]
-  public private(set) var queue: [Outbox] = []
+  public internal(set) var entries: [String: Entry] = [:]
+  public internal(set) var queue: [Outbox] = []
   public private(set) var cursor = 0
   public var library: String?
   public var endpoint: String?
@@ -41,12 +47,14 @@ public struct Ledger: Codable {
 
   public static func load(at path: URL) throws -> Ledger {
     guard FileManager.default.fileExists(atPath: path.path) else { return Ledger() }
-    return try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: path))
+    if path.pathExtension.lowercased() == "json" {
+      return try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: path))
+    }
+    return try LibraryDatabase.read(path)
   }
 
-  public func write(at path: URL) throws {
-    try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try Self.encode(self).write(to: path, options: .atomic)
+  mutating func write(at path: URL, previous: Ledger) throws {
+    diskRevision = try LibraryDatabase.update(self, previous: previous, at: path)
   }
 
   public mutating func save(_ draft: Entry) throws {

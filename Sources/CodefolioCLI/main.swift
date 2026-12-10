@@ -26,7 +26,8 @@ let usage = """
   codefolio read <子片段 ID>
   codefolio copy <子片段 ID>
   codefolio open <子片段 ID>
-  开启「设置 → 集成 → 允许启动器访问本机片段」后使用。
+  codefolio plugin list | serve <插件 ID> | run <插件 ID> <命令> <JSON 参数>
+  常规启动器命令需开启「设置 → 集成 → 允许启动器访问本机片段」后使用。
   """
 
 func readSnapshot() throws -> [Snippet] {
@@ -75,6 +76,7 @@ func search(_ arguments: [String], in all: [Snippet]) throws {
 
 func run(_ arguments: [String]) throws {
   guard let command = arguments.first, !["--help", "-h", "help"].contains(command) else { print(usage); return }
+  if command == "plugin" { try PluginCLI.run(Array(arguments.dropFirst())); return }
   let snippets = try readSnapshot()
   switch command {
   case "search": try search(Array(arguments.dropFirst()), in: snippets)

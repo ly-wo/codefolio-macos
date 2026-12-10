@@ -52,6 +52,13 @@ struct CodefolioMac: App {
   }
 
   private func openItem(_ url: URL) {
+    if url.isFileURL, url.pathExtension.lowercased() == Ledger.fileExtension {
+      NSApp.keyWindow?.makeFirstResponder(nil)
+      do { try model.openLibrary(at: url) }
+      catch { model.error = error.localizedDescription }
+      presentLibrary(using: openWindow)
+      return
+    }
     if url.isFileURL, url.pathExtension.lowercased() == LibraryBackup.fileExtension {
       navigation.openBackupURL = url
       presentLibrary(using: openWindow)
@@ -127,14 +134,14 @@ private struct LibraryCommands: Commands {
   var body: some Commands {
     CommandGroup(after: .appInfo) {
       Button("检查更新…") {
-        if updates.feedURL == nil || updates.startupError != nil {
+        if updates.source == nil || !updates.canCheck {
           navigation.settingsPage = "updates"
           openSettings()
         } else {
           updates.check()
         }
       }
-      .disabled(updates.feedURL != nil && updates.startupError == nil && !updates.canCheck)
+      .disabled(updates.isBusy)
     }
     CommandGroup(replacing: .newItem) {
       Button("新建片段") { router.actions?.newSnippet() }

@@ -1,6 +1,7 @@
 import AppKit
 import CodefolioData
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SyncPreferences: View {
   @ObservedObject var model: LibraryModel
@@ -80,11 +81,21 @@ struct SyncPreferences: View {
       Divider()
       PreferenceRow("本机资料库") {
         VStack(alignment: .leading, spacing: 9) {
-          Label(model.libraryURL.path, systemImage: "folder")
+          Label(model.libraryURL.path, systemImage: "doc")
             .lineLimit(1).truncationMode(.middle).help(model.libraryURL.path).textSelection(.enabled)
           HStack {
             Button("移动资料库…") { choosingLocation = true }.disabled(model.busy)
-            Button("打开资料库") {
+            Button("打开资料库…") {
+              let panel = NSOpenPanel()
+              panel.allowedContentTypes = [UTType(exportedAs: "app.codefolio.library")]
+              guard panel.runModal() == .OK, let url = panel.url else { return }
+              do {
+                try model.openLibrary(at: url)
+                provider = model.ledger.endpoint == nil ? .webDAV : .codefolio
+                loadAddress()
+              } catch { failure = error.localizedDescription }
+            }.disabled(model.busy)
+            Button("在 Finder 中显示") {
               let url = model.libraryURL
               if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
               else { NSWorkspace.shared.open(url.deletingLastPathComponent()) }
@@ -110,7 +121,7 @@ struct SyncPreferences: View {
         catch { failure = error.localizedDescription }
       }
     } message: { Text("资料库的同步设置和待同步更改会一起移动。") }
-    .alert("无法移动资料库", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+    .alert("资料库操作失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
       Button("好") { failure = nil }
     } message: { Text(failure ?? "") }
   }

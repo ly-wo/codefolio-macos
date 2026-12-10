@@ -9,6 +9,12 @@ Codefolio 是一款 macOS 原生代码片段管理器。把反复用到的命令
 - **整理资料库**。用文件夹归档项目，用标签标记语言或用途。常用片段可以置顶，也可以按关键词建立智能分组。
 - **从其他工具访问**。在「设置 → 集成」开启「允许启动器访问本机片段」，即可配置 Alfred 工作流、Raycast 脚本或 ZTools、uTools 插件。终端也可以用随应用提供的 `codefolio` 命令搜索和复制子片段。
 
+## 插件与 Agent
+
+在「设置 → 集成 → 管理插件」选择内置 **Agent**，查看权限并打开「启用插件」。可以在管理页试运行搜索与读取命令，或从「连接 Agent」复制 Codex 连接命令、MCP JSON 配置并添加到自己的客户端。Agent 默认关闭，授权独立于启动器开关。连接后可搜索当前资料库中的片段，再按返回的子片段 ID 读取正文。
+
+同一页面支持安装本地插件、运行命令、停用和卸载。插件可以自带 JavaScript 命令实现。开发约定和可直接运行的示例见[插件开发说明](plugins/README.md)。
+
 ## 构建与运行
 
 应用使用 SwiftUI 和 AppKit，支持 macOS 14 及以上版本。从源码运行需要安装完整的 Xcode。在仓库根目录执行以下命令，脚本会构建并打开应用。
@@ -23,7 +29,31 @@ Codefolio 是一款 macOS 原生代码片段管理器。把反复用到的命令
 
 在「设置 → 同步」可以查看本机资料库的位置，也可以连接 WebDAV 或独立的 Codefolio 服务。WebDAV 支持 HTTP 和 HTTPS。首次连接新的服务器根地址时，应用默认使用 `/Codefolio/` 子目录。填写带路径的地址时，直接使用指定目录。
 
-要把资料库和附件一起带走，在「设置 → 高级」点「立即备份」。生成的 `.codefoliolibrary` 文件包含片段正文和原始附件，可以在同一页面选择备份并恢复。
+本机工作资料库是一个 SQLite 文件，默认位于 `~/Library/Application Support/Codefolio Native/main.codefoliodb`。片段、子片段、标签、待同步操作和附件都保存在文件中。附件按原始字节存储，相同内容只占一份。首次打开旧版时，应用会在原 JSON 旁创建新资料库，回读核对所有条目、附件和同步状态，并保留原文件。
+
+可以双击 `.codefoliodb`，或在「设置 → 同步 → 打开资料库」切换资料库。在另一台 Mac 打开复制过来的文件后，在同步设置里重新连接即可继续同步。WebDAV 继续使用兼容旧设备的 v1 快照协议。需要制作可恢复的备份时，在「设置 → 高级」点「立即备份」，生成的 `.codefoliolibrary` 含原始附件，可在该页面恢复。
+
+## 版本更新
+
+在「设置 → 高级 → 版本更新」选择来源并保存，即可手动或自动检查。仓库地址指向正式 Release。发布者上传签名的 `codefolio-update.json` 和对应的 ZIP 安装包。
+
+| 来源 | 填写方式 |
+| --- | --- |
+| GitHub Release | `owner/repository`、HTTPS 仓库或 Release 地址。私有仓库开启「私有仓库」，填写有该仓库 Contents 读取权限的令牌。令牌存入钥匙串 |
+| Gitea / Forgejo Release | HTTPS 仓库或 Release 地址。可以通过 Tea 发布这两个附件 |
+| GitLab Release | HTTPS 项目或 Release 地址。为清单配置 `direct_asset_path=/codefolio-update.json`，安装包链接须与签名时填写的 HTTPS 地址一致 |
+| 自定义链接 | 签名清单的 HTTPS 地址，以 `.json` 结尾。原有 Sparkle 更新源也可继续使用 |
+
+发布工具读取 app 的版本、构建号、最低系统和架构，打包并用 Sparkle Ed25519 密钥签名。下面的命令仅在本地生成待上传文件，ZIP 地址应替换成该次 Release 的实际下载地址，输出目录应为新目录。
+
+```sh
+./script/build_and_run.sh --build
+swift run codefolio-release dist/Codefolio.app \
+  https://github.com/ly-wo/codefolio-macos/releases/download/v2.8.0/Codefolio-macOS-arm64.zip \
+  dist/release-2.8.0
+```
+
+默认使用钥匙串账户 `app.codefolio.native.mac`，可用 `SPARKLE_KEY_ACCOUNT` 指定现有账户，或用 `SPARKLE_KEY_FILE` 指定受保护的密钥文件。公钥必须与应用内置公钥一致。仅在需要让 2.7 及更早的客户端通过原更新源升级时，追加 `--legacy`，将额外生成的签名 `appcast.xml` 一起发布。GitLab 的旧清单还需配置 `direct_asset_path=/appcast.xml`。2.8 起客户端可直接读取 JSON，并在本机向 Sparkle 提供可独立验签的清单。
 
 ## 测试
 

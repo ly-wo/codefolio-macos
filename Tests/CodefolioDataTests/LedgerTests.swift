@@ -7,7 +7,7 @@ final class LedgerTests: XCTestCase {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let path = directory.appendingPathComponent("library.json")
+    let path = directory.appendingPathComponent("main.codefoliodb")
     let model = LibraryModel(service: "app.codefolio.tests.\(UUID().uuidString)", path: path)
     let entry = Entry(title: "编辑测试", fragments: [Fragment(content: "先保存的正文")])
     XCTAssertTrue(model.save(entry))
@@ -61,7 +61,7 @@ final class LedgerTests: XCTestCase {
   func testTagBatchRetainsTimestampsCaseAndConcurrentDraftChanges() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: identifier(), directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let path = directory.appending(path: "library.json")
+    let path = directory.appending(path: "main.codefoliodb")
     let model = LibraryModel(service: "codefolio.tests.tags", path: path)
     var first = Entry(title: "First")
     first.tags = ["LaTeX", "Draft"]

@@ -9,6 +9,7 @@ struct IntegrationPreferences: View {
   @State private var connected = false
   @State private var showLogin = false
   @State private var showGists = false
+  @State private var showPlugins = false
   @State private var showCLI = false
   @State private var token = ""
   @State private var feedback: String?
@@ -22,6 +23,9 @@ struct IntegrationPreferences: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 11) {
+      row("Codefolio 插件", icon: "puzzlepiece.extension", detail: "管理 Agent 接入与本机安装的扩展。") {
+        Button("管理插件…") { showPlugins = true }
+      }.background(palette.panel, in: RoundedRectangle(cornerRadius: 8))
       VStack(alignment: .leading, spacing: 4) {
         Toggle("允许启动器访问本机片段", isOn: Binding(get: { tools.launcherEnabled }, set: tools.setLauncherEnabled))
         Text("启用后，启动器和命令行可读取本机片段的标题、标签和代码。").font(.caption).foregroundStyle(.secondary)
@@ -50,7 +54,7 @@ struct IntegrationPreferences: View {
           Button("显示插件") { reveal("plugin", ext: "json", folder: "Launchers/utools") }
         }
         Divider().padding(.leading, 47)
-        row("AI Agent 与命令行工具", icon: "terminal", detail: "以只读命令查询本机片段。搜索可输出 JSON。") {
+        row("命令行工具", icon: "terminal", detail: "以只读命令查询本机片段。搜索可输出 JSON。") {
           Button("使用说明…") { showCLI = true }
         }
       }.background(palette.panel, in: RoundedRectangle(cornerRadius: 8))
@@ -61,6 +65,7 @@ struct IntegrationPreferences: View {
       gistBrowser
         .task { gists = []; page = 0; hasMore = true; await loadPage() }
     }
+    .sheet(isPresented: $showPlugins) { PluginPreferences() }
     .sheet(isPresented: $showCLI) { cliGuide }
   }
 
@@ -144,7 +149,7 @@ struct IntegrationPreferences: View {
     let sample = "\"/Applications/Codefolio.app/Contents/Helpers/codefolio\""
     return VStack(alignment: .leading, spacing: 12) {
       Text("用命令行访问资料库").font(.headline)
-      Text("先开启本机片段访问。将 App 放入「应用程序」，在终端运行下列命令。AI Agent 也可使用同一命令入口。")
+      Text("先开启本机片段访问。将 App 放入「应用程序」，在终端运行下列命令。")
       Text(sample + " search \"Swift\"\n" + sample + " read <子片段 ID>")
         .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
       HStack {

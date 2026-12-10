@@ -1,0 +1,20 @@
+{
+  "apiVersion": 1,
+  "id": "app.codefolio.agent",
+  "name": "Agent",
+  "version": "1.0.0",
+  "summary": "让支持 MCP 的 Agent 搜索当前资料库，按需读取子片段正文。",
+  "permissions": ["snippets.search", "snippets.read"],
+  "commands": [
+    {
+      "name": "search_snippets",
+      "description": "按关键词搜索片段标题、标签和代码，返回最多 40 个子片段及其 ID。",
+      "parameters": [{"name": "query", "description": "搜索关键词", "required": true}]
+    },
+    {
+      "name": "read_snippet",
+      "description": "使用搜索结果中的 partID 读取一个子片段的代码正文。",
+      "parameters": [{"name": "partID", "description": "子片段 ID", "required": true}]
+    }
+  ]
+}
