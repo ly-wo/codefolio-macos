@@ -247,7 +247,15 @@ public struct LibrarySearch {
             fragment.attachments.contains { quality($0.name, ignoreCase: settings.ignoreCase) != nil }
         }) { return 8 }
       }
-      return entry.fragments.contains { quality($0.content, ignoreCase: settings.ignoreCase) != nil } ? 4 : nil
+      return entry.fragments.contains { matchesContent($0.content, ignoreCase: settings.ignoreCase) } ? 4 : nil
+    }
+
+    private func matchesContent(_ text: String, ignoreCase: Bool) -> Bool {
+      // Body hits all have the same score. Only whole-word searches need the surrounding characters.
+      if !leftBoundary && !rightBoundary, let hit = text.longASCIIMatch(value, ignoreCase: ignoreCase) {
+        return hit
+      }
+      return quality(text, ignoreCase: ignoreCase) != nil
     }
 
     private func quality(_ text: String, ignoreCase: Bool) -> Int? {
@@ -268,5 +276,15 @@ public struct LibrarySearch {
     private func isWord(_ character: Character) -> Bool {
       character.isLetter || character.isNumber || character == "_"
     }
+  }
+}
+
+extension String {
+  /// Restrict literal matching to ASCII so Unicode searches keep their original comparison rules.
+  func longASCIIMatch(_ term: String, ignoreCase: Bool) -> Bool? {
+    guard utf8.count >= 128, term.utf8.allSatisfy({ $0 < 128 }), utf8.allSatisfy({ $0 < 128 }) else { return nil }
+    let source = ignoreCase ? lowercased() : self
+    let needle = ignoreCase ? term.lowercased() : term
+    return source.range(of: needle, options: .literal) != nil
   }
 }

@@ -22,7 +22,7 @@ private enum TagManagement: Identifiable {
 }
 
 extension LibraryModel {
-  var collections: [Entry] { entries.filter { !$0.deleted && $0.kind != "snippet" } }
+  var collections: [Entry] { listing.collections }
 }
 
 struct LibraryWorkspace: View {
@@ -76,6 +76,8 @@ struct LibraryWorkspace: View {
   private var tagColors: [String: TagTint] {
     (try? JSONDecoder().decode([String: TagTint].self, from: tagColorsData)) ?? [:]
   }
+  @State private var catalogCache = TagCatalogCache()
+  private var tagCatalog: TagCatalog { catalogCache.catalog(for: model.listing, colors: tagColorsData) }
   @State private var tagManagement: TagManagement?
   @State private var tagName = ""
   @State private var listTagEditor: String?
@@ -112,7 +114,13 @@ struct LibraryWorkspace: View {
   }
 
   private func results(for query: LibrarySearch, in destination: Destination) -> [Entry] {
-    model.entries.compactMap { entry -> (entry: Entry, score: Int)? in
+    if !sortByTitle && (!query.isActive || !sortByRelevance) {
+      return model.entries.filter { entry in
+        guard entry.kind == "snippet", belongs(entry, to: destination) else { return false }
+        return !query.isActive || query.score(entry, folderNames: query.usesFolderFilters ? folderSearchNames(entry.folder) : []) != nil
+      }
+    }
+    return model.entries.compactMap { entry -> (entry: Entry, score: Int)? in
       guard entry.kind == "snippet", belongs(entry, to: destination),
             let score = query.score(entry, folderNames: query.usesFolderFilters ? folderSearchNames(entry.folder) : []) else {
         return nil
@@ -167,7 +175,7 @@ struct LibraryWorkspace: View {
     let query = LibrarySearch(search, field: .content, ignoreCase: ignoreCase, fuzzy: fuzzy)
     let destination = query.isActive && !currentCategoryOnly ? .all : scope ?? .all
     let current = snippetID == nil ? results(for: query, in: destination) : []
-    let catalog = TagCatalog(entries: model.entries, colors: tagColors)
+    let catalog = tagCatalog
     let selected = current.first(where: { $0.id == focusedEntryID && selection.contains($0.id) })
       ?? current.first(where: { selection.contains($0.id) })
     return libraryDialogs(Group {
@@ -1140,7 +1148,7 @@ struct LibraryWorkspace: View {
     case .trash: "回收站"
     case let .collection(id): model.ledger.entries[id]?.title ?? "资料库"
     case let .tag(key):
-      TagCatalog(entries: model.entries, colors: tagColors).tag(key).name
+      tagCatalog.tag(key).name
     }
   }
 
@@ -1234,7 +1242,7 @@ struct LibraryWorkspace: View {
       model.error = "此文件夹已不可用。"
       return
     } else if case let .tag(key) = destination {
-      entry.tags = [TagCatalog(entries: model.entries, colors: tagColors).tag(key).name]
+      entry.tags = [tagCatalog.tag(key).name]
     }
     guard model.save(entry) else { return }
     if snippetID != nil {

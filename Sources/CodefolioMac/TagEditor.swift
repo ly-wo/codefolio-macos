@@ -48,6 +48,23 @@ struct LibraryTag: Identifiable {
   var tint: TagTint?
 }
 
+@MainActor
+final class TagCatalogCache {
+  private weak var listing: LibraryListing?
+  private var colors = Data()
+  private var lastCatalog: TagCatalog?
+
+  func catalog(for listing: LibraryListing, colors: Data) -> TagCatalog {
+    if self.listing === listing, self.colors == colors, let lastCatalog { return lastCatalog }
+    let tints = (try? JSONDecoder().decode([String: TagTint].self, from: colors)) ?? [:]
+    let catalog = TagCatalog(entries: listing.entries, colors: tints)
+    self.listing = listing
+    self.colors = colors
+    lastCatalog = catalog
+    return catalog
+  }
+}
+
 struct TagCatalog {
   private let tags: [String: LibraryTag]
 

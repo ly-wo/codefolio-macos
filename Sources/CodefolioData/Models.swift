@@ -67,9 +67,33 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
   public var isPinned: Bool { pinned == true }
 
   public func matches(_ query: String) -> Bool {
-    let searchable = ([title] + tags + fragments.flatMap { [$0.title, $0.language, $0.content, $0.note] })
-      .joined(separator: "\n").lowercased()
-    return query.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy { searchable.contains($0) }
+    matches(terms: Self.searchTerms(query))
+  }
+
+  static func searchTerms(_ query: String) -> [String] {
+    query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+  }
+
+  func matches(terms: [String]) -> Bool {
+    guard !terms.isEmpty else { return true }
+    // Terms contain no whitespace, so each match is entirely within one field.
+    var remaining = terms
+    func check(_ text: String) {
+      guard !text.isEmpty, !remaining.isEmpty else { return }
+      let folded = text.lowercased()
+      remaining.removeAll { term in
+        folded.longASCIIMatch(term, ignoreCase: false) ?? folded.contains(term)
+      }
+    }
+    check(title)
+    for tag in tags { check(tag) }
+    for part in fragments where !remaining.isEmpty {
+      check(part.title)
+      check(part.language)
+      check(part.note)
+      check(part.content)
+    }
+    return remaining.isEmpty
   }
 
   public func withNewIdentity() -> Entry {

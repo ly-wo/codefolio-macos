@@ -37,11 +37,7 @@ struct QuickAccess: View {
 
   private var palette: WorkspacePalette { WorkspacePalette(scheme: scheme, interface: theme?.overrides ?? ThemeInterface()) }
   private var results: [Entry] {
-    let filter = LibrarySearch(customFilter ? defaultFilter : "")
-    return Array(model.entries.lazy.filter {
-      $0.kind == "snippet" && !$0.deleted && $0.matches(query)
-        && filter.score($0, folderNames: $0.folder.flatMap { model.ledger.entries[$0]?.title }.map { [$0] } ?? []) != nil
-    }.prefix(20))
+    creating ? [] : model.listing.quickResults(for: query, filter: customFilter ? defaultFilter : "")
   }
   private var choice: Entry? { results.indices.contains(cursor) ? results[cursor] : nil }
   private var part: Fragment? {
@@ -50,7 +46,8 @@ struct QuickAccess: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
+    let visibleResults = results
+    return VStack(spacing: 0) {
       if let height = menuBarCaptureHeight {
         menuBarNavigation
         Divider()
@@ -62,11 +59,11 @@ struct QuickAccess: View {
           .frame(height: max(160, height - 41))
         } else {
           searchField.padding(8)
-          browse
+          browse(visibleResults)
         }
       } else {
         header
-        if creating { capture } else { browse }
+        if creating { capture } else { browse(visibleResults) }
       }
     }
     .frame(width: menuBarCaptureHeight == nil ? 376 : 350)
@@ -86,7 +83,7 @@ struct QuickAccess: View {
       if !manualLanguage { draft.fragments[0].language = resolvedLanguage(for: draft) }
     }
     .onChange(of: query) { cursor = 0; partIndex = 0; feedback = "" }
-    .onChange(of: results.map(\.id)) { cursor = max(0, min(cursor, results.count - 1)); partIndex = 0 }
+    .onChange(of: visibleResults.map(\.id)) { _, ids in cursor = max(0, min(cursor, ids.count - 1)); partIndex = 0 }
     .onExitCommand {
       if preview && !creating { preview = false } else { closePanel() }
     }
@@ -195,7 +192,7 @@ struct QuickAccess: View {
     .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(searchFocused ? palette.accent : palette.line) }
   }
 
-  private var browse: some View {
+  private func browse(_ results: [Entry]) -> some View {
     VStack(spacing: 0) {
       if results.isEmpty {
         Text(query.isEmpty ? "暂无片段" : "无搜索结果")
@@ -217,12 +214,14 @@ struct QuickAccess: View {
                     .background(index == cursor ? palette.selection : .clear, in: RoundedRectangle(cornerRadius: 6))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).id(index)
+                .buttonStyle(.plain).id(entry.id)
               }
             }.padding(.horizontal, 7)
           }
           .frame(height: CGFloat(min(results.count, preview ? 4 : 8) * 44))
-          .onChange(of: cursor) { proxy.scrollTo(cursor) }
+          .onChange(of: cursor) {
+            if results.indices.contains(cursor) { proxy.scrollTo(results[cursor].id) }
+          }
         }
       }
       if preview, let choice, let part {

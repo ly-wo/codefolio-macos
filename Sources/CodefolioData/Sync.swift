@@ -118,7 +118,10 @@ package enum Vault {
 
 @MainActor
 public final class LibraryModel: ObservableObject {
-  @Published public private(set) var ledger = Ledger()
+  @Published public private(set) var ledger = Ledger() {
+    didSet { cachedListing = nil }
+  }
+  private var cachedListing: LibraryListing?
   @Published public var error: String?
   @Published public private(set) var busy = false
   @Published public private(set) var syncError: String?
@@ -204,13 +207,14 @@ public final class LibraryModel: ObservableObject {
     remember(url.standardizedFileURL)
   }
 
-  public var entries: [Entry] {
-    ledger.entries.values.sorted { left, right in
-      if left.isPinned != right.isPinned { return left.isPinned }
-      if left.modified != right.modified { return left.modified > right.modified }
-      return left.id < right.id
-    }
+  public var listing: LibraryListing {
+    if let cachedListing { return cachedListing }
+    let listing = LibraryListing(ledger.entries)
+    cachedListing = listing
+    return listing
   }
+
+  public var entries: [Entry] { listing.entries }
 
   private func commit(_ change: (inout Ledger) throws -> Void) throws {
     guard readable else { throw CocoaError(.fileReadCorruptFile) }

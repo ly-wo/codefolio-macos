@@ -18,6 +18,17 @@ final class LibrarySearchTests: XCTestCase {
     XCTAssertNil(LibrarySearch("noteMatch \(tag)", field: .content).score(entry))
   }
 
+  func testLongCodeSearchPreservesCaseWordBoundariesAndUnicode() {
+    let prefix = String(repeating: "let value = 0; ", count: 40)
+    let entry = Entry(title: "code", fragments: [Fragment(content: prefix + "getHTTPtoken")])
+    XCTAssertEqual(LibrarySearch("http", field: .content).score(entry), 4)
+    XCTAssertNil(LibrarySearch("http", field: .content, ignoreCase: false).score(entry))
+    XCTAssertNil(LibrarySearch("HTTP", field: .content, fuzzy: false).score(entry))
+    XCTAssertEqual(LibrarySearch("*HTTP*", field: .content, fuzzy: false).score(entry), 4)
+    let unicode = Entry(title: "unicode", fragments: [Fragment(content: prefix + "Cafe\u{301} 中文")])
+    XCTAssertEqual(LibrarySearch("CAFÉ 中文", field: .content).score(unicode), 8)
+  }
+
   func testFullTextCaseAndWholeWordOptionsAffectResults() {
     let entry = Entry(title: "Health check", fragments: [Fragment(language: "Shell", content: "curl --fail /ready")])
     XCTAssertNotNil(LibrarySearch("HEALTH").score(entry))
