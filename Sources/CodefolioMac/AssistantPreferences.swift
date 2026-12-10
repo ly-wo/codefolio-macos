@@ -146,6 +146,7 @@ struct AssistantPreferences: View {
           Toggle("打开助手时清除搜索词", isOn: $clearSearch)
         }
       }
+      PreferenceRow("菜单栏图标") { MenuBarIconPicker(shortcuts: shortcuts) }
       PreferenceRow("默认片段") {
         HStack {
           Picker("默认片段", selection: $custom) {

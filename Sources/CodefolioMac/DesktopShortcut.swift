@@ -20,6 +20,7 @@ final class DesktopShortcut: NSObject, NSApplicationDelegate, ObservableObject {
   @Published private var configured: [SystemShortcutAction: SystemShortcut] = [:]
   private var handler: EventHandlerRef?
   private var panel: NSPanel?
+  @Published private(set) var menuBarIcon = MenuBarIcon()
   private var statusItem: NSStatusItem?
   private var periodicSync: Task<Void, Never>?
   private let popover = NSPopover()
@@ -112,6 +113,16 @@ final class DesktopShortcut: NSObject, NSApplicationDelegate, ObservableObject {
     setMenuBarVisible(UserDefaults.standard.object(forKey: "showMenuBarHelper") as? Bool ?? true)
   }
 
+  func setMenuBarIcon(_ style: MenuBarIcon.Style, png: Data? = nil) {
+    var next = menuBarIcon
+    if let png { next.customPNG = png }
+    guard style != .custom || next.customPNG != nil else { return }
+    next.style = style
+    next.save()
+    menuBarIcon = next
+    statusItem?.button?.image = next.image(for: style)
+  }
+
   func setMenuBarVisible(_ visible: Bool) {
     if !visible {
       popover.close()
@@ -122,7 +133,8 @@ final class DesktopShortcut: NSObject, NSApplicationDelegate, ObservableObject {
     guard statusItem == nil else { return }
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.autosaveName = "CodefolioQuickAccess"
-    item.button?.image = NSImage(systemSymbolName: "curlybraces", accessibilityDescription: "Codefolio 快速查找")
+    item.button?.image = menuBarIcon.image(for: menuBarIcon.style)
+    item.button?.setAccessibilityLabel("Codefolio 快速查找")
     item.button?.toolTip = "Codefolio 快速查找"
     item.button?.target = self
     item.button?.action = #selector(toggleStatusPopover)
