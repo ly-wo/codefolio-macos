@@ -1,0 +1,238 @@
+import AppKit
+import CodefolioData
+import ServiceManagement
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SettingsWorkspace: View {
+  @ObservedObject var model: LibraryModel
+  @ObservedObject var navigation: WorkspaceNavigation
+  @ObservedObject var updates: ApplicationUpdates
+  @ObservedObject var tools: LibraryTools
+  @ObservedObject var shortcuts: DesktopShortcut
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.editorTheme) private var theme
+
+  private var activePage: Page { Page(rawValue: navigation.settingsPage) ?? .advanced }
+  private var palette: WorkspacePalette { WorkspacePalette(scheme: scheme, interface: theme?.overrides ?? ThemeInterface()) }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 4) {
+        ForEach(Page.allCases) { page in
+          let active = page == activePage
+          Button { navigation.settingsPage = page.rawValue } label: {
+            VStack(spacing: 5) {
+              Image(systemName: page.icon).font(.system(size: 18, weight: .medium))
+              Text(page.title).font(.system(size: 11, weight: active ? .semibold : .regular))
+            }
+            .foregroundStyle(active ? palette.accent : palette.muted)
+            .frame(width: 65, height: 51)
+            .background(active ? palette.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(page.title)
+          .accessibilityAddTraits(active ? .isSelected : [])
+        }
+      }
+      .padding(.horizontal, 15)
+      .padding(.vertical, 11)
+      .frame(maxWidth: .infinity)
+      .background(palette.panel)
+      Divider()
+      if navigation.settingsPage == "updates" {
+        UpdateSettings(updates: updates)
+          .frame(maxHeight: .infinity)
+      } else {
+        ScrollView {
+          pageContent
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 26)
+            .padding(.vertical, 19)
+        }
+        .id(activePage)
+        .background(palette.canvas)
+      }
+    }
+    .tint(palette.accent)
+    .background(SettingsWindowTitle(title: navigation.settingsPage == "updates" ? "版本更新" : activePage.title))
+    .onAppear { tools.attach(model) }
+    .alert("Codefolio", isPresented: Binding(
+      get: { tools.error != nil }, set: { if !$0 { tools.error = nil } }
+    )) {
+      Button("好", role: .cancel) { tools.error = nil }
+    } message: { Text(tools.error ?? "") }
+  }
+
+  @ViewBuilder private var pageContent: some View {
+    switch activePage {
+    case .general: GeneralPreferences(shortcuts: shortcuts)
+    case .editor: EditorSettings()
+    case .sync: SyncPreferences(model: model)
+    case .assistant: AssistantPreferences(shortcuts: shortcuts)
+    case .theme: ThemePreferences()
+    case .markdown: MarkdownPreferences()
+    case .languages: LanguagePreferences()
+    case .integrations: IntegrationPreferences(model: model, tools: tools)
+    case .advanced:
+      BackupPreferences(model: model, tools: tools) { navigation.settingsPage = "updates" }
+    }
+  }
+
+  private enum Page: String, CaseIterable, Identifiable {
+    case general, editor, sync = "data", assistant, theme = "appearance", markdown, languages, integrations, advanced
+    var id: Self { self }
+    var title: String {
+      switch self {
+      case .general: "通用"
+      case .editor: "文本编辑"
+      case .sync: "同步"
+      case .assistant: "助手"
+      case .theme: "主题"
+      case .markdown: "Markdown"
+      case .languages: "语言"
+      case .integrations: "集成"
+      case .advanced: "高级"
+      }
+    }
+    var icon: String {
+      switch self {
+      case .general: "gearshape"
+      case .editor: "square.and.pencil"
+      case .sync: "arrow.left.arrow.right"
+      case .assistant: "rectangle.and.text.magnifyingglass"
+      case .theme: "paintbrush"
+      case .markdown: "m.square"
+      case .languages: "curlybraces"
+      case .integrations: "puzzlepiece.extension"
+      case .advanced: "slider.horizontal.3"
+      }
+    }
+  }
+}
+
+private struct SettingsWindowTitle: NSViewRepresentable {
+  let title: String
+
+  func makeNSView(context: Context) -> NSView { NSView(frame: .zero) }
+
+  func updateNSView(_ view: NSView, context: Context) {
+    DispatchQueue.main.async { [weak view] in view?.window?.title = title }
+  }
+}
+
+struct PreferenceRow<Content: View>: View {
+  let title: String
+  @ViewBuilder let content: Content
+
+  init(_ title: String, @ViewBuilder content: () -> Content) {
+    self.title = title
+    self.content = content()
+  }
+
+  var body: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 13) {
+      Text(title).foregroundStyle(.secondary).frame(width: 111, alignment: .trailing)
+      content.frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+}
+
+enum SnippetListPreview: String, CaseIterable, Identifiable {
+  case note = "仅备注", code = "仅正文", both = "备注和正文"
+  var id: Self { self }
+}
+
+enum SnippetListCategory: String, CaseIterable, Identifiable {
+  case folder = "文件夹", language = "语言"
+  var id: Self { self }
+}
+
+private struct GeneralPreferences: View {
+  @ObservedObject var shortcuts: DesktopShortcut
+  @AppStorage("autoSortCollections") private var autoSort = true
+  @AppStorage("showSnippetListPreview") private var showPreview = false
+  @AppStorage("snippetListPreview") private var preview = SnippetListPreview.note
+  @AppStorage("showSnippetListTags") private var showTags = true
+  @AppStorage("showSnippetListCategory") private var showCategory = true
+  @AppStorage("snippetListCategory") private var category = SnippetListCategory.language
+  @AppStorage("alwaysShowSnippetNote") private var showNote = true
+  @AppStorage("optimizeImageAttachments") private var optimizeImages = false
+  @AppStorage("showLibrarySidebar") private var sidebar = true
+  @AppStorage("snippetListCompact") private var compact = false
+  @AppStorage("snippetListIncludesSubfolders") private var includeSubfolders = true
+  @AppStorage("tagListDisplay") private var tags = TagListDisplay.all
+  @AppStorage("defaultSnippetLanguage") private var defaultLanguage = "Plain text"
+  @AppStorage("disabledLanguages") private var disabledLanguages = Data()
+  @State private var launchesAtLogin = false
+  @State private var error: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 18) {
+      PreferenceRow("启动") {
+        VStack(alignment: .leading, spacing: 5) {
+          Toggle("登录时启动 Codefolio", isOn: Binding(get: { launchesAtLogin }, set: setLogin))
+          if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
+        }
+      }
+      PreferenceRow("边栏") {
+        VStack(alignment: .leading, spacing: 5) {
+          Toggle("显示资料库边栏", isOn: $sidebar)
+          Toggle("自动排序文件夹和智能分组", isOn: $autoSort)
+        }
+      }
+      PreferenceRow("片段列表") {
+        VStack(alignment: .leading, spacing: 5) {
+          Toggle("紧凑模式", isOn: $compact)
+          HStack {
+            Toggle("显示预览", isOn: $showPreview).frame(width: 126, alignment: .leading)
+            Picker("预览内容", selection: $preview) {
+              ForEach(SnippetListPreview.allCases) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().frame(width: 166).disabled(!showPreview)
+          }
+          HStack {
+            Toggle("显示标签", isOn: $showTags).frame(width: 126, alignment: .leading)
+            Picker("标签显示方式", selection: $tags) {
+              ForEach(TagListDisplay.allCases.filter { $0 != .hidden }) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().frame(width: 166).disabled(!showTags)
+          }
+          HStack {
+            Toggle("显示分类", isOn: $showCategory).frame(width: 126, alignment: .leading)
+            Picker("列表分类", selection: $category) {
+              ForEach(SnippetListCategory.allCases) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().frame(width: 166).disabled(!showCategory)
+          }
+          Toggle("包含子文件夹中的片段", isOn: $includeSubfolders)
+        }
+      }
+      PreferenceRow("编辑器") {
+        VStack(alignment: .leading, spacing: 5) {
+          Toggle("始终显示空备注区域", isOn: $showNote)
+          Toggle("自动优化过大的图片附件", isOn: $optimizeImages)
+          Text("适用于新加入的图片，原文件保持不变。").font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      PreferenceRow("默认语言") {
+        Picker("默认语言", selection: $defaultLanguage) {
+          ForEach(availableLanguages(disabledLanguages, including: defaultLanguage), id: \.self) { Text($0).tag($0) }
+        }.labelsHidden().frame(width: 188)
+      }
+      PreferenceRow("快速查找") { ShortcutRecorder(shortcuts: shortcuts, action: .quick) }
+      PreferenceRow("显示主窗口") { ShortcutRecorder(shortcuts: shortcuts, action: .library) }
+    }
+    .onAppear {
+      if tags == .hidden { showTags = false; tags = .all }
+      launchesAtLogin = SMAppService.mainApp.status == .enabled }
+  }
+
+  private func setLogin(_ value: Bool) {
+    do {
+      if value { try SMAppService.mainApp.register() }
+      else { try SMAppService.mainApp.unregister() }
+      error = SMAppService.mainApp.status == .requiresApproval ? "请在系统设置的「登录项」中批准。" : nil
+    } catch { self.error = error.localizedDescription }
+    launchesAtLogin = SMAppService.mainApp.status == .enabled
+  }
+}
+

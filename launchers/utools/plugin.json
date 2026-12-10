@@ -1,0 +1,9 @@
+{
+  "name": "codefolio-library",
+  "main": "index.html",
+  "logo": "logo.png",
+  "preload": "preload.js",
+  "features": [
+    { "code": "codefolio-search", "description": "搜索 Codefolio 片段", "cmds": ["codefolio", "片段查找"] }
+  ]
+}

@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bundleid</key>
+	<string>app.codefolio.alfred.snippets</string>
+	<key>category</key>
+	<string>Productivity</string>
+	<key>connections</key>
+	<dict>
+		<key>2F49A0C9-9887-4ED9-9003-7267898EDFED</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>B4B94655-FCFF-4DC2-AE1A-41797442ED5A</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+	</dict>
+	<key>createdby</key>
+	<string>Codefolio</string>
+	<key>description</key>
+	<string>搜索、复制本机片段</string>
+	<key>disabled</key>
+	<false/>
+	<key>name</key>
+	<string>Codefolio</string>
+	<key>objects</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>alfredfiltersresults</key>
+				<false/>
+				<key>argumenttype</key>
+				<integer>1</integer>
+				<key>escaping</key>
+				<integer>0</integer>
+				<key>keyword</key>
+				<string>codefolio</string>
+				<key>queuedelaycustom</key>
+				<integer>3</integer>
+				<key>queuedelaymode</key>
+				<integer>0</integer>
+				<key>queuemode</key>
+				<integer>1</integer>
+				<key>runningsubtext</key>
+				<string>正在检索本机索引…</string>
+				<key>script</key>
+				<string>for app in /Applications/Codefolio.app "$HOME/Applications/Codefolio.app"; do
+  cli="$app/Contents/Helpers/codefolio"
+  [ ! -x "$cli" ] || break
+done
+if [ -x "$cli" ]; then exec "$cli" search --alfred "$1"; fi
+printf '%s' '{"items":[{"title":"请将 Codefolio 安装到应用程序","valid":false}]}'
+</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>subtext</key>
+				<string>输入标题、标签或代码</string>
+				<key>title</key>
+				<string>搜索 Codefolio</string>
+				<key>type</key>
+				<integer>0</integer>
+				<key>withspace</key>
+				<true/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.scriptfilter</string>
+			<key>uid</key>
+			<string>2F49A0C9-9887-4ED9-9003-7267898EDFED</string>
+			<key>version</key>
+			<integer>3</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>concurrently</key>
+				<false/>
+				<key>escaping</key>
+				<integer>0</integer>
+				<key>script</key>
+				<string>for app in /Applications/Codefolio.app "$HOME/Applications/Codefolio.app"; do
+  cli="$app/Contents/Helpers/codefolio"
+  [ ! -x "$cli" ] || break
+done
+[ -x "$cli" ] || exit 1
+case "$1" in
+  open:*) exec "$cli" open "${1#open:}";;
+  *) exec "$cli" copy "$1";;
+esac
+</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>type</key>
+				<integer>0</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.script</string>
+			<key>uid</key>
+			<string>B4B94655-FCFF-4DC2-AE1A-41797442ED5A</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+	</array>
+	<key>uidata</key>
+	<dict>
+		<key>2F49A0C9-9887-4ED9-9003-7267898EDFED</key>
+		<dict>
+			<key>xpos</key>
+			<real>70.0</real>
+			<key>ypos</key>
+			<real>80.0</real>
+		</dict>
+		<key>B4B94655-FCFF-4DC2-AE1A-41797442ED5A</key>
+		<dict>
+			<key>xpos</key>
+			<real>310.0</real>
+			<key>ypos</key>
+			<real>80.0</real>
+		</dict>
+	</dict>
+	<key>version</key>
+	<string>1.0</string>
+</dict>
+</plist>

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codefolio</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="launcher.js"></script>
+</head>
+<body>
+  <main>
+    <input id="search" type="search" aria-label="搜索片段" placeholder="搜索标题、标签或内容…" autocomplete="off">
+    <p id="status" role="status"></p>
+    <ul id="results" aria-label="搜索结果"></ul>
+    <footer>
+      <span>↑ ↓ 选择 · 回车复制</span>
+      <button id="open" type="button" disabled>在 Codefolio 中打开</button>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,23 @@
+:root {
+  color-scheme: light dark;
+  font: 13px/1.45 system-ui, sans-serif;
+  color: CanvasText;
+  background: Canvas;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { display: grid; gap: 10px; padding: 14px; }
+input { width: 100%; padding: 8px 10px; font: inherit; }
+#results { list-style: none; margin: 0; padding: 0; max-height: 52vh; overflow: auto; }
+#status { margin: 0; color: GrayText; }
+#status:empty { display: none; }
+.result {
+  padding: 7px 9px; display: block; width: 100%;
+  text-align: left; font: inherit; color: inherit; background: transparent;
+  border: 1px solid transparent; border-radius: 5px;
+}
+.result[aria-current="true"] { background: color-mix(in srgb, Highlight 15%, Canvas); }
+.result:focus-visible { outline: 1px solid Highlight; }
+small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: GrayText; }
+footer { display: flex; align-items: center; justify-content: space-between; color: GrayText; }

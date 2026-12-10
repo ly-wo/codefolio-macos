@@ -1,0 +1,13 @@
+{
+  "name": "codefolio-library",
+  "title": "Codefolio",
+  "description": "在本机检索、复制和打开 Codefolio 片段",
+  "version": "1.0.0",
+  "platform": ["darwin"],
+  "main": "index.html",
+  "logo": "logo.png",
+  "preload": "preload.js",
+  "features": [
+    { "code": "codefolio-search", "explain": "搜索 Codefolio 片段", "cmds": ["codefolio", "片段查找"] }
+  ]
+}
