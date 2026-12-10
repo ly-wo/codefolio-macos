@@ -395,8 +395,8 @@ struct LibraryWorkspace: View {
     let current = entry.fragments[index].content
     let concurrent = current != original && current != text
     entry.fragments[index].content = text
-    if current.isEmpty, entry.fragments[index].language == defaultSnippetLanguage {
-      let preferred = entry.folder.flatMap { folderLanguages[$0] }
+    let preferred = entry.folder.flatMap { folderLanguages[$0] }
+    if current.isEmpty, entry.fragments[index].language == defaultSnippetLanguage || entry.fragments[index].language == preferred {
       entry.fragments[index].language = languageDetection.resolve(text, folder: preferred,
         fallback: defaultSnippetLanguage, available: availableLanguages(disabledLanguages))
     }

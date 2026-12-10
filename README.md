@@ -35,7 +35,7 @@ Codefolio 是一款 macOS 原生代码片段管理器。把反复用到的命令
 
 ## 版本更新
 
-在「设置 → 高级 → 版本更新」选择来源并保存，即可手动或自动检查。仓库地址指向正式 Release。发布者上传签名的 `codefolio-update.json` 和对应的 ZIP 安装包。
+首次安装默认从 GitHub 的 `ly-wo/codefolio-macos` 检查更新。可在「设置 → 高级 → 版本更新」更换来源或关闭自动检查，升级时沿用已保存的设置。仓库地址指向正式 Release。发布者上传签名的 `codefolio-update.json` 和对应的 ZIP 安装包。
 
 | 来源 | 填写方式 |
 | --- | --- |

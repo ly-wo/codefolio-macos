@@ -48,6 +48,7 @@ final class ApplicationUpdates: NSObject, ObservableObject, SPUUpdaterDelegate {
       ?? Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String
     let restored = saved.flatMap { UpdateSource(provider: $0.provider, text: $0.address.absoluteString) }
       ?? legacy.flatMap { UpdateSource(provider: .custom, text: $0) }
+      ?? UpdateSource(provider: .github, text: "ly-wo/codefolio-macos")
     source = restored
     let authenticated = restored?.githubRepository != nil && configuration?.githubAuthentication == true
     githubAuthentication = authenticated

@@ -8,9 +8,10 @@ struct QuickAccess: View {
   let openLibrary: () -> Void
   let openSettings: () -> Void
   let closePanel: () -> Void
+  var menuBarCaptureHeight: CGFloat?
   @Environment(\.colorScheme) private var scheme
   @Environment(\.editorTheme) private var theme
-  @AppStorage("assistantClearSearch") private var clearSearch = false
+  @Bindable var search: AssistantSearch
   @AppStorage("assistantPreviewOnOpen") private var previewOnOpen = false
   @AppStorage("assistantReturnOpens") private var returnOpens = false
   @AppStorage("assistantPrimaryAction") private var primary = ""
@@ -24,7 +25,7 @@ struct QuickAccess: View {
   @AppStorage("disabledLanguages") private var disabledLanguages = Data()
   @FocusState private var searchFocused: Bool
   @State private var creating = false
-  @State private var query = ""
+  private var query: String { search.query }
   @State private var cursor = 0
   @State private var partIndex = 0
   @State private var feedback = ""
@@ -32,6 +33,7 @@ struct QuickAccess: View {
   @AppStorage("folderDefaultLanguages") private var folderLanguageData = Data()
   @State private var draft = Entry()
   @State private var manualLanguage = false
+  @State private var captureError: String?
 
   private var palette: WorkspacePalette { WorkspacePalette(scheme: scheme, interface: theme?.overrides ?? ThemeInterface()) }
   private var results: [Entry] {
@@ -49,18 +51,40 @@ struct QuickAccess: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      header
-      if creating { capture } else { browse }
+      if let height = menuBarCaptureHeight {
+        menuBarNavigation
+        Divider()
+        if creating {
+          MenuBarCapture(draft: $draft, language: captureLanguage, folders: model.collections.filter { $0.kind == "folder" },
+                         entries: model.entries, languages: captureLanguages, error: captureError, add: saveCapture) {
+            optionsMenu
+          }
+          .frame(height: max(160, height - 41))
+        } else {
+          searchField.padding(8)
+          browse
+        }
+      } else {
+        header
+        if creating { capture } else { browse }
+      }
     }
-    .frame(width: 376)
-    .background(palette.panel)
+    .frame(width: menuBarCaptureHeight == nil ? 376 : 350)
+    .background(menuBarCaptureHeight == nil ? palette.panel : menuBarSurface)
+    .background {
+      if menuBarCaptureHeight != nil {
+        MenuBarKeyCommands(browse: { creating = false }, create: beginCapture, add: creating ? saveCapture : nil)
+      }
+    }
     .tint(palette.accent)
     .onAppear {
       searchFocused = !creating
-      if clearSearch { query = "" }
       if !creating { preview = previewOnOpen }
     }
     .onChange(of: creating) { searchFocused = !creating }
+    .onChange(of: draft.folder) {
+      if !manualLanguage { draft.fragments[0].language = resolvedLanguage(for: draft) }
+    }
     .onChange(of: query) { cursor = 0; partIndex = 0; feedback = "" }
     .onChange(of: results.map(\.id)) { cursor = max(0, min(cursor, results.count - 1)); partIndex = 0 }
     .onExitCommand {
@@ -76,37 +100,82 @@ struct QuickAccess: View {
         Spacer()
       } else {
         searchField
-        Button {
-          if draft.title.isEmpty, draft.fragments[0].content.isEmpty {
-            draft.fragments[0].language = availableLanguages(disabledLanguages).contains(defaultLanguage)
-              ? defaultLanguage : "Plain text"
-          }
-          creating = true
-        } label: { Label("速记", systemImage: "plus") }
+        Button(action: beginCapture) { Label("速记", systemImage: "plus") }
           .help("新建速记")
       }
-      Menu {
-        Button("打开资料库") { launchLibrary(nil) }
-        Button("设置…") { closePanel(); openSettings() }
-        Button("版本更新…") {
-          navigation.settingsPage = "updates"
-          closePanel()
-          openSettings()
-        }
-        Divider()
-        Button("退出 Codefolio") { NSApp.terminate(nil) }
-      } label: { Image(systemName: "ellipsis.circle") }
-        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("快查操作")
+      optionsMenu
     }
     .buttonStyle(.bordered)
     .padding(8)
     .background(palette.color(.assistantBar, fallback: palette.panel))
   }
 
+  private var menuBarSurface: Color {
+    palette.color(.assistantBar, fallback: MenuBarCaptureColors.surface(scheme))
+  }
+
+  private var menuBarNavigation: some View {
+    HStack(spacing: 3) {
+      modeButton("浏览", symbol: "list.bullet.rectangle.portrait", create: false, key: "1")
+      modeButton("创建", symbol: "square.and.pencil", create: true, key: "2")
+      Spacer()
+      Button { launchLibrary(nil) } label: {
+        Image(systemName: "house.fill").frame(width: 30, height: 28).contentShape(Rectangle())
+      }.help("打开资料库").accessibilityLabel("打开资料库")
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(.secondary)
+    .padding(.horizontal, 8)
+    .frame(height: 40)
+    .background(menuBarSurface)
+  }
+
+  private func modeButton(_ title: String, symbol: String, create: Bool, key: KeyEquivalent) -> some View {
+    Button {
+      if create { beginCapture() } else { creating = false }
+    } label: {
+      HStack(spacing: 4) {
+        Image(systemName: symbol)
+        Text(title)
+        Text(create ? "(⇧⌘2)" : "(⇧⌘1)").font(.system(size: 10, weight: .medium))
+      }
+      .font(.system(size: 12, weight: .semibold))
+      .padding(.horizontal, 7).frame(height: 24)
+      .background(creating == create ? Color.primary.opacity(0.09) : .clear, in: .rect(cornerRadius: 5))
+      .contentShape(Rectangle())
+    }
+    .keyboardShortcut(key, modifiers: [.command, .shift])
+    .accessibilityLabel(title)
+    .accessibilityAddTraits(creating == create ? .isSelected : [])
+  }
+
+  private var optionsMenu: some View {
+    Menu {
+      Button("打开资料库") { launchLibrary(nil) }
+      Button("设置…") { closePanel(); openSettings() }
+      Button("版本更新…") {
+        navigation.settingsPage = "updates"
+        closePanel()
+        openSettings()
+      }
+      Divider()
+      Button("退出 Codefolio") { NSApp.terminate(nil) }
+    } label: {
+      if menuBarCaptureHeight != nil {
+        HStack(spacing: 3) {
+          Image(systemName: "gearshape.fill")
+          Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+        }.frame(height: 24)
+      } else { Image(systemName: "ellipsis.circle") }
+    }
+    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+    .accessibilityLabel("快查操作")
+  }
+
   private var searchField: some View {
     HStack(spacing: 7) {
       Image(systemName: "magnifyingglass").foregroundStyle(palette.muted)
-      TextField("搜索标题、标签和代码", text: $query)
+      TextField("搜索标题、标签和代码", text: $search.query)
         .textFieldStyle(.plain).focused($searchFocused)
         .onKeyPress(keys: [.return], phases: .down) { press in
           perform(press.modifiers.contains(.command) ? command : press.modifiers.contains(.option) ? option : primaryAction)
@@ -175,6 +244,7 @@ struct QuickAccess: View {
       }
       Divider()
       HStack {
+        if menuBarCaptureHeight != nil { optionsMenu }
         Text(feedback.isEmpty ? "↑ ↓ 选择 · ↩ " + primaryAction.rawValue : feedback)
           .font(.caption2).foregroundStyle(palette.muted).lineLimit(1)
           .accessibilityAddTraits(.updatesFrequently)
@@ -194,11 +264,8 @@ struct QuickAccess: View {
     VStack(alignment: .leading, spacing: 9) {
       TextField("片段标题", text: $draft.title)
       HStack {
-        Picker("语言", selection: Binding(get: { draft.fragments[0].language }, set: { value in
-          manualLanguage = true
-          draft.fragments[0].language = value
-        })) {
-          ForEach(availableLanguages(disabledLanguages, including: draft.fragments[0].language), id: \.self) {
+        Picker("语言", selection: captureLanguage) {
+          ForEach(captureLanguages, id: \.self) {
             Text($0).tag($0)
           }
         }
@@ -214,29 +281,59 @@ struct QuickAccess: View {
         .frame(height: 115).background(palette.canvas, in: RoundedRectangle(cornerRadius: 7))
         .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(palette.line) }
       HStack {
-        Text(feedback).foregroundStyle(palette.muted).font(.caption2)
+        Text(captureError ?? "").foregroundStyle(palette.muted).font(.caption2)
         Spacer()
         Button("取消") { creating = false }
-        Button("保存片段") {
-          if !manualLanguage {
-            let folders = (try? JSONDecoder().decode([String: String].self, from: folderLanguageData)) ?? [:]
-            let preferred = draft.folder.flatMap { folders[$0] }
-            draft.fragments[0].language = detection.resolve(draft.fragments[0].content, folder: preferred,
-              fallback: defaultLanguage, available: availableLanguages(disabledLanguages))
-          }
-          if model.save(draft) {
-            feedback = "片段已保存"
-            query = ""
-            draft = Entry()
-            manualLanguage = false
-            creating = false
-          } else { feedback = model.error ?? "片段保存失败" }
-        }
+        Button("保存片段", action: saveCapture)
         .buttonStyle(.borderedProminent)
         .keyboardShortcut(.return, modifiers: .command)
         .disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
     }.padding(11)
+  }
+
+  private var captureLanguages: [String] {
+    availableLanguages(disabledLanguages, including: draft.fragments[0].language)
+  }
+
+  private var captureLanguage: Binding<String> {
+    Binding(get: { draft.fragments[0].language }, set: {
+      manualLanguage = true
+      draft.fragments[0].language = $0
+    })
+  }
+
+  private func beginCapture() {
+    guard !creating else { return }
+    if !manualLanguage, draft.fragments[0].content.isEmpty {
+      draft.fragments[0].language = resolvedLanguage(for: draft)
+    }
+    creating = true
+  }
+
+  private func resolvedLanguage(for entry: Entry) -> String {
+    let folders = (try? JSONDecoder().decode([String: String].self, from: folderLanguageData)) ?? [:]
+    return detection.resolve(entry.fragments[0].content, folder: entry.folder.flatMap { folders[$0] },
+                             fallback: defaultLanguage, available: availableLanguages(disabledLanguages))
+  }
+
+  private func saveCapture() {
+    var entry = draft
+    if entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      guard !entry.fragments[0].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+      entry.title = "未命名 Snippet"
+    }
+    if !manualLanguage { entry.fragments[0].language = resolvedLanguage(for: entry) }
+    guard model.save(entry) else {
+      captureError = model.error ?? "片段保存失败"
+      return
+    }
+    search.query = ""
+    feedback = "片段已保存"
+    captureError = nil
+    draft = Entry()
+    manualLanguage = false
+    creating = false
   }
 
   private var primaryAction: QuickAction { QuickAction.primary(primary, legacyOpens: returnOpens) }

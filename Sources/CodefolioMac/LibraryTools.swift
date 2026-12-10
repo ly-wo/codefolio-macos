@@ -187,7 +187,7 @@ final class LibraryTools: ObservableObject {
 }
 
 
-struct LocalBackup: Identifiable {
+struct LocalBackup: Identifiable, Equatable {
   var id: URL { url }
   let url: URL
   let date: Date

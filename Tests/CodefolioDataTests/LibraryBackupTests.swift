@@ -44,6 +44,24 @@ final class LibraryBackupTests: XCTestCase {
     }
   }
 
+  func testFreshnessComparesPortableEntriesAndRawAttachmentBytes() throws {
+    try withDirectory { directory in
+      var (ledger, entry, _) = try fixture()
+      let url = directory.appending(path: "current.codefoliolibrary")
+      try LibraryBackup(ledger: ledger).write(to: url)
+      let backup = try LibraryBackup.read(from: url)
+      XCTAssertTrue(backup.matchesContents(of: ledger))
+      var another = Ledger()
+      try another.save(Entry(title: "Other library"))
+      XCTAssertFalse(backup.matchesContents(of: another))
+      entry.fragments[0].attachments[0] = Attachment(name: entry.fragments[0].attachments[0].name, data: Data([8]))
+      try ledger.save(entry)
+      XCTAssertFalse(backup.matchesContents(of: ledger))
+      try ledger.save(Entry(title: "Added after backup"))
+      XCTAssertFalse(backup.matchesContents(of: ledger))
+    }
+  }
+
   func testRejectsMissingAttachmentAndModifiedBytesEvenWithValidZIPChecksum() throws {
     try withDirectory { directory in
       let (ledger, _, png) = try fixture()

@@ -127,7 +127,8 @@ struct FragmentSourceEditor: NSViewRepresentable {
     text.whitespaceColor = preferences.invisible ? invisibles : nil
     text.gutter?.textColor = theme.color(for: .line).map(NSColor.init) ?? base
     text.detectLinks = preferences.detectLinks
-    text.formatPastedJSON = preferences.formatPaste && language == "JSON"
+    text.isJSONDocument = language == "JSON"
+    text.formatPastedJSON = preferences.formatPaste && (text.isJSONDocument || language == "Plain text")
     text.isContinuousSpellCheckingEnabled = language == "Markdown" && preferences.markdownSpellcheck
     text.isGrammarCheckingEnabled = text.isContinuousSpellCheckingEnabled
     text.isHorizontallyResizable = !preferences.wrap
@@ -360,14 +361,12 @@ private final class FragmentTextView: NSTextView {
   var activeLineColor = NSColor.clear
   var detectLinks = false
   var links: [NSTextCheckingResult] = []
+  var isJSONDocument = false
   var formatPastedJSON = false
 
   override func paste(_ sender: Any?) {
-    if formatPastedJSON, selectedRange().length == string.utf16.count,
-       let plain = NSPasteboard.general.string(forType: .string),
-       let value = try? JSONSerialization.jsonObject(with: Data(plain.utf8)),
-       let result = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
-       let formatted = String(data: result, encoding: .utf8) {
+    if formatPastedJSON, let plain = NSPasteboard.general.string(forType: .string),
+       let formatted = JSONPaste.formatted(plain, in: string, replacing: selectedRange(), jsonDocument: isJSONDocument) {
       insertText(formatted, replacementRange: selectedRange())
     } else { super.paste(sender) }
   }

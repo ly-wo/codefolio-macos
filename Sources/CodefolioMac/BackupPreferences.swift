@@ -19,6 +19,8 @@ struct BackupPreferences: View {
   @State private var loading = false
   @State private var restoring = false
   @State private var result: String?
+  @State private var checkedBackup: LocalBackup?
+  @State private var contents: LibraryBackup?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -33,8 +35,16 @@ struct BackupPreferences: View {
         HStack {
           Text(tools.lastBackup?.formatted(date: .abbreviated, time: .shortened) ?? "暂无备份")
           Spacer(minLength: 10)
-          if let date = tools.lastBackup, Date.now.timeIntervalSince(date) < 1_200 {
-            Label("已是最新", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+          if let latest = tools.backups.first, latest == checkedBackup {
+            if let contents {
+              if contents.matchesContents(of: model.ledger) {
+                Label("已是最新", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+              } else {
+                Text("有未备份的更改").foregroundStyle(.secondary)
+              }
+            } else {
+              Text("无法验证备份").foregroundStyle(.secondary)
+            }
           }
         }
       }
@@ -76,6 +86,17 @@ struct BackupPreferences: View {
       }
       Divider()
       PreferenceRow("应用更新") { Button("版本更新…", action: openUpdates) }
+    }
+    .onAppear(perform: tools.readBackups)
+    .task(id: tools.backups.first) {
+      let latest = tools.backups.first
+      checkedBackup = nil
+      contents = nil
+      guard let latest else { return }
+      let snapshot = try? await BackupFile.read(latest.url)
+      guard !Task.isCancelled else { return }
+      contents = snapshot
+      checkedBackup = latest
     }
     .sheet(isPresented: $browse) { backupBrowser }
     .fileImporter(isPresented: $choosingDirectory, allowedContentTypes: [.folder]) { selection in

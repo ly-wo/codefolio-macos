@@ -4,6 +4,15 @@ import CodefolioData
 import OSLog
 import SwiftUI
 
+@Observable
+final class AssistantSearch {
+  var query = ""
+
+  func prepareForOpening() {
+    if UserDefaults.standard.bool(forKey: "assistantClearSearch") { query = "" }
+  }
+}
+
 @MainActor
 final class DesktopShortcut: NSObject, NSApplicationDelegate, ObservableObject {
   let updates = ApplicationUpdates()
@@ -14,6 +23,7 @@ final class DesktopShortcut: NSObject, NSApplicationDelegate, ObservableObject {
   private var statusItem: NSStatusItem?
   private var periodicSync: Task<Void, Never>?
   private let popover = NSPopover()
+  private let search = AssistantSearch()
   private let logger = Logger(subsystem: "app.codefolio.native.mac", category: "shortcuts")
   private var showWorkspace: (() -> Void)?
   private var showSettings: (() -> Void)?
@@ -133,6 +143,7 @@ final class DesktopShortcut: NSObject, NSApplicationDelegate, ObservableObject {
     }
     popover.close()
     guard let root = quickAccess(close: { [weak self] in self?.panel?.orderOut(nil) }) else { return }
+    search.prepareForOpening()
     let window = ShortcutPanel(contentRect: .zero,
                                styleMask: [.borderless, .nonactivatingPanel],
                                backing: .buffered, defer: false)
@@ -158,21 +169,27 @@ final class DesktopShortcut: NSObject, NSApplicationDelegate, ObservableObject {
     }
     guard let button = statusItem?.button else { return }
     if popover.contentViewController == nil {
-      guard let root = quickAccess(close: { [weak self] in self?.popover.close() }) else { return }
-      popover.contentViewController = NSHostingController(rootView: root.modifier(ApplyWorkspaceTheme()))
+      let visibleHeight = button.window?.screen?.visibleFrame.height ?? 720
+      guard let root = quickAccess(menuBarCaptureHeight: min(596, visibleHeight - 32),
+                                   close: { [weak self] in self?.popover.close() }) else { return }
+      let controller = NSHostingController(rootView: root.modifier(ApplyWorkspaceTheme()))
+      controller.sizingOptions = [.preferredContentSize]
+      popover.contentViewController = controller
     }
     panel?.orderOut(nil)
+    search.prepareForOpening()
+    NSApp.activate(ignoringOtherApps: true)
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     popover.contentViewController?.view.window?.makeKey()
   }
 
-  private func quickAccess(close: @escaping () -> Void) -> QuickAccess? {
+  private func quickAccess(menuBarCaptureHeight: CGFloat? = nil, close: @escaping () -> Void) -> QuickAccess? {
     guard let model, let navigation else { return nil }
     return QuickAccess(model: model, navigation: navigation, openLibrary: { [weak self] in
       self?.showWorkspace?()
     }, openSettings: { [weak self] in
       self?.showSettings?()
-    }, closePanel: close)
+    }, closePanel: close, menuBarCaptureHeight: menuBarCaptureHeight, search: search)
   }
 }
 

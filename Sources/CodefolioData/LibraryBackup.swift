@@ -18,6 +18,17 @@ public struct LibraryBackup: Sendable {
     createdAt = .now
   }
 
+  /// Sync acknowledgements can change the server version without changing the portable contents.
+  package func matchesContents(of ledger: Ledger) -> Bool {
+    guard entries.count == ledger.entries.count else { return false }
+    var seen = Set<String>()
+    return entries.allSatisfy { archived in
+      guard seen.insert(archived.id).inserted, var current = ledger.entries[archived.id] else { return false }
+      current.version = archived.version
+      return current == archived
+    }
+  }
+
   private init(entries: [Entry], createdAt: Date?) {
     self.entries = entries
     self.createdAt = createdAt
