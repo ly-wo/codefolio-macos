@@ -12,10 +12,13 @@ struct SettingsWorkspace: View {
   @ObservedObject var shortcuts: DesktopShortcut
   @Environment(\.colorScheme) private var scheme
   @Environment(\.editorTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage("animateSettingsTransitions") private var animateTransitions = true
 
   @State private var availableSize = SettingsWindowInfo.availableSize(for: nil)
 
   private var activePage: Page { Page(rawValue: navigation.settingsPage) ?? .advanced }
+  private var shouldAnimate: Bool { animateTransitions && !reduceMotion }
   private var palette: WorkspacePalette { WorkspacePalette(scheme: scheme, interface: theme?.overrides ?? ThemeInterface()) }
 
   var body: some View {
@@ -46,22 +49,32 @@ struct SettingsWorkspace: View {
       .fixedSize(horizontal: false, vertical: true)
       .layoutPriority(1)
       Divider()
-      if navigation.settingsPage == "updates" {
-        UpdateSettings(updates: updates)
-      } else {
-        ScrollView {
-          pageContent
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 22)
-            .padding(.vertical, 16)
+      Group {
+        if navigation.settingsPage == "updates" {
+          UpdateSettings(updates: updates)
+        } else {
+          ScrollView {
+            pageContent
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 22)
+              .padding(.vertical, 16)
+          }
+          .id(activePage)
+          .background(palette.canvas)
         }
-        .id(activePage)
-        .background(palette.canvas)
+      }
+      .keyframeAnimator(initialValue: 1.0, trigger: navigation.settingsPage) { [shouldAnimate] content, opacity in
+        content.opacity(shouldAnimate ? opacity : 1)
+      } keyframes: { _ in
+        MoveKeyframe(0.45)
+        CubicKeyframe(1.0, duration: 0.22)
       }
     }
-    .frame(width: min(activePage.preferredWidth, availableSize.width))
+    .frame(width: min(670, availableSize.width))
     .frame(maxHeight: availableSize.height)
     .fixedSize(horizontal: false, vertical: true)
+    .modifier(SettingsHeightTransition(animate: shouldAnimate))
+    .background(palette.canvas)
     .tint(palette.accent)
     .background(SettingsWindowInfo(title: navigation.settingsPage == "updates" ? "版本更新" : activePage.title) { size in
       if size != availableSize { availableSize = size }
@@ -76,7 +89,7 @@ struct SettingsWorkspace: View {
 
   @ViewBuilder private var pageContent: some View {
     switch activePage {
-    case .general: GeneralPreferences(shortcuts: shortcuts)
+    case .general: GeneralPreferences(shortcuts: shortcuts, animateTransitions: $animateTransitions)
     case .editor: EditorSettings()
     case .sync: SyncPreferences(model: model)
     case .assistant: AssistantPreferences(shortcuts: shortcuts)
@@ -105,13 +118,6 @@ struct SettingsWorkspace: View {
       case .advanced: "高级"
       }
     }
-    var preferredWidth: CGFloat {
-      switch self {
-      case .general, .editor, .assistant, .languages: 548
-      case .sync, .integrations, .advanced: 608
-      case .theme, .markdown: 670
-      }
-    }
     var icon: String {
       switch self {
       case .general: "gearshape"
@@ -125,6 +131,42 @@ struct SettingsWorkspace: View {
       case .advanced: "slider.horizontal.3"
       }
     }
+  }
+}
+
+private struct SettingsHeightTransition: ViewModifier {
+  let animate: Bool
+  @State private var measuredHeight: CGFloat?
+  @State private var displayedHeight: CGFloat?
+
+  private struct Target: Equatable {
+    let height: CGFloat?
+    let animate: Bool
+  }
+
+  func body(content: Content) -> some View {
+    content
+      .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { height in
+        if height > 0 { measuredHeight = height }
+      }
+      .frame(height: animate ? displayedHeight : measuredHeight, alignment: .top)
+      .clipped()
+      .task(id: Target(height: measuredHeight, animate: animate)) {
+        guard let end = measuredHeight else { return }
+        guard animate, let start = displayedHeight, start != end else {
+          displayedHeight = end
+          return
+        }
+        // A content-sized Settings scene needs an actual layout height for each frame.
+        let began = ProcessInfo.processInfo.systemUptime
+        while !Task.isCancelled {
+          let progress = min((ProcessInfo.processInfo.systemUptime - began) / 0.22, 1)
+          let fraction = UnitCurve.easeInOut.value(at: progress)
+          displayedHeight = (start + (end - start) * fraction).rounded()
+          if progress >= 1 { return }
+          do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+        }
+      }
   }
 }
 
@@ -201,6 +243,7 @@ enum SnippetListCategory: String, CaseIterable, Identifiable {
 
 private struct GeneralPreferences: View {
   @ObservedObject var shortcuts: DesktopShortcut
+  @Binding var animateTransitions: Bool
   @AppStorage("autoSortCollections") private var autoSort = true
   @AppStorage("showSnippetListPreview") private var showPreview = false
   @AppStorage("snippetListPreview") private var preview = SnippetListPreview.note
@@ -225,6 +268,9 @@ private struct GeneralPreferences: View {
           Toggle("登录时启动 Codefolio", isOn: Binding(get: { launchesAtLogin }, set: setLogin))
           if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
         }
+      }
+      PreferenceRow("设置窗口") {
+        Toggle("平滑过渡动画", isOn: $animateTransitions)
       }
       PreferenceRow("边栏") {
         VStack(alignment: .leading, spacing: 5) {
