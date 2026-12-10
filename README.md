@@ -17,13 +17,13 @@ Codefolio 是一款 macOS 原生代码片段管理器。把反复用到的命令
 
 ## 构建与运行
 
-应用使用 SwiftUI 和 AppKit，支持 macOS 14 及以上版本。从源码运行需要安装完整的 Xcode。在仓库根目录执行以下命令，脚本会构建并打开应用。
+应用使用 SwiftUI 和 AppKit，支持搭载 Intel 或 Apple 芯片、运行 macOS 14 及以上版本的 Mac。从源码运行需要安装完整的 Xcode。在仓库根目录执行以下命令，脚本会构建并打开应用。
 
 ```sh
 ./script/build_and_run.sh
 ```
 
-使用 `./script/build_and_run.sh --build` 只构建应用。默认输出为 `dist/Codefolio.app`。使用不同的 Xcode 安装时，可通过 `DEVELOPER_DIR` 指定位置。
+使用 `./script/build_and_run.sh --build` 只构建应用。默认生成包含 x86_64 和 arm64 的通用应用 `dist/Codefolio.app`。使用不同的 Xcode 安装时，可通过 `DEVELOPER_DIR` 指定位置。
 
 ## 资料库与同步
 
@@ -49,8 +49,8 @@ Codefolio 是一款 macOS 原生代码片段管理器。把反复用到的命令
 ```sh
 ./script/build_and_run.sh --build
 swift run codefolio-release dist/Codefolio.app \
-  https://github.com/ly-wo/codefolio-macos/releases/download/v2.8.0/Codefolio-macOS-arm64.zip \
-  dist/release-2.8.0
+  https://github.com/ly-wo/codefolio-macos/releases/download/v2.10.0/Codefolio-macOS-universal.zip \
+  dist/release-2.10.0
 ```
 
 默认使用钥匙串账户 `app.codefolio.native.mac`，可用 `SPARKLE_KEY_ACCOUNT` 指定现有账户，或用 `SPARKLE_KEY_FILE` 指定受保护的密钥文件。公钥必须与应用内置公钥一致。仅在需要让 2.7 及更早的客户端通过原更新源升级时，追加 `--legacy`，将额外生成的签名 `appcast.xml` 一起发布。GitLab 的旧清单还需配置 `direct_asset_path=/appcast.xml`。2.8 起客户端可直接读取 JSON，并在本机向 Sparkle 提供可独立验签的清单。

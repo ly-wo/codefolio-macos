@@ -5,8 +5,8 @@ output="${CODEFOLIO_MAC_OUTPUT_DIR:-$root/dist}"
 app="$output/Codefolio.app"
 name=CodefolioMac
 bundle=app.codefolio.native.mac
-version="${CODEFOLIO_MAC_VERSION:-2.9.7}"
-build="${CODEFOLIO_MAC_BUILD:-45}"
+version="${CODEFOLIO_MAC_VERSION:-2.10.0}"
+build="${CODEFOLIO_MAC_BUILD:-46}"
 identity="${CODEFOLIO_CODESIGN_IDENTITY:--}"
 feed="${CODEFOLIO_UPDATE_FEED_URL:-}"
 public_key="${CODEFOLIO_UPDATE_PUBLIC_KEY:-$(cat "$root/resources/UpdatePublicKey.txt")}"
@@ -25,8 +25,9 @@ if [[ -n "$feed" && ! "$feed" =~ ^https://[^/?#@[:space:]]+(/[^#[:space:]]*)?$ ]
   exit 2
 fi
 
-swift build --package-path "$root" -c release
-bin="$(swift build --package-path "$root" --show-bin-path -c release)/$name"
+build_args=(--package-path "$root" -c release --arch arm64 --arch x86_64)
+swift build "${build_args[@]}"
+bin="$(swift build "${build_args[@]}" --show-bin-path)/$name"
 framework="$(find "$root/.build/artifacts" -name Sparkle.framework -type d -print -quit)"
 if [[ ! -f "$framework/Versions/B/Sparkle" ]]; then
   printf '%s\n' 'The Sparkle framework is missing from the SwiftPM build.' >&2
@@ -46,6 +47,16 @@ ditto "$root/plugins" "$staged_app/Contents/Resources/Plugins"
 bash "$root/script/package_launchers.sh" "$staged_app/Contents/Resources/Launchers"
 embedded="$staged_app/Contents/Frameworks/Sparkle.framework"
 ditto "$framework" "$embedded"
+for binary in "$staged_app/Contents/MacOS/$name" "$staged_app/Contents/Helpers/codefolio" \
+    "$embedded/Versions/B/Sparkle" "$embedded/Versions/B/Autoupdate" \
+    "$embedded/Versions/B/Updater.app/Contents/MacOS/Updater" \
+    "$embedded"/Versions/B/XPCServices/*.xpc/Contents/MacOS/*; do
+  slices=" $(lipo -archs "$binary") "
+  if [[ "$slices" != *" arm64 "* || "$slices" != *" x86_64 "* ]]; then
+    printf 'Missing universal architecture in %s (%s)\n' "$binary" "$slices" >&2
+    exit 1
+  fi
+done
 plist="$staged_app/Contents/Info.plist"
 cat >"$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
