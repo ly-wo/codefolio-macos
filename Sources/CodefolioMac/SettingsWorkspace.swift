@@ -13,12 +13,14 @@ struct SettingsWorkspace: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.editorTheme) private var theme
 
+  @State private var availableSize = SettingsWindowInfo.availableSize(for: nil)
+
   private var activePage: Page { Page(rawValue: navigation.settingsPage) ?? .advanced }
   private var palette: WorkspacePalette { WorkspacePalette(scheme: scheme, interface: theme?.overrides ?? ThemeInterface()) }
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 4) {
+      HStack(spacing: 2) {
         ForEach(Page.allCases) { page in
           let active = page == activePage
           Button { navigation.settingsPage = page.rawValue } label: {
@@ -27,7 +29,8 @@ struct SettingsWorkspace: View {
               Text(page.title).font(.system(size: 11, weight: active ? .semibold : .regular))
             }
             .foregroundStyle(active ? palette.accent : palette.muted)
-            .frame(width: 65, height: 51)
+            .frame(minWidth: 0, maxWidth: 64)
+            .frame(height: 47)
             .background(active ? palette.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
             .contentShape(Rectangle())
           }
@@ -36,27 +39,33 @@ struct SettingsWorkspace: View {
           .accessibilityAddTraits(active ? .isSelected : [])
         }
       }
-      .padding(.horizontal, 15)
-      .padding(.vertical, 11)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 7)
       .frame(maxWidth: .infinity)
       .background(palette.panel)
+      .fixedSize(horizontal: false, vertical: true)
+      .layoutPriority(1)
       Divider()
       if navigation.settingsPage == "updates" {
         UpdateSettings(updates: updates)
-          .frame(maxHeight: .infinity)
       } else {
         ScrollView {
           pageContent
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 26)
-            .padding(.vertical, 19)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 16)
         }
         .id(activePage)
         .background(palette.canvas)
       }
     }
+    .frame(width: min(activePage.preferredWidth, availableSize.width))
+    .frame(maxHeight: availableSize.height)
+    .fixedSize(horizontal: false, vertical: true)
     .tint(palette.accent)
-    .background(SettingsWindowTitle(title: navigation.settingsPage == "updates" ? "版本更新" : activePage.title))
+    .background(SettingsWindowInfo(title: navigation.settingsPage == "updates" ? "版本更新" : activePage.title) { size in
+      if size != availableSize { availableSize = size }
+    })
     .onAppear { tools.attach(model) }
     .alert("Codefolio", isPresented: Binding(
       get: { tools.error != nil }, set: { if !$0 { tools.error = nil } }
@@ -96,6 +105,13 @@ struct SettingsWorkspace: View {
       case .advanced: "高级"
       }
     }
+    var preferredWidth: CGFloat {
+      switch self {
+      case .general, .editor, .assistant, .languages: 548
+      case .sync, .integrations, .advanced: 608
+      case .theme, .markdown: 670
+      }
+    }
     var icon: String {
       switch self {
       case .general: "gearshape"
@@ -112,13 +128,47 @@ struct SettingsWorkspace: View {
   }
 }
 
-private struct SettingsWindowTitle: NSViewRepresentable {
+private struct SettingsWindowInfo: NSViewRepresentable {
   let title: String
+  let onSizeChange: (CGSize) -> Void
 
-  func makeNSView(context: Context) -> NSView { NSView(frame: .zero) }
+  static func availableSize(for window: NSWindow?) -> CGSize {
+    let visible = (window?.screen ?? NSScreen.main)?.visibleFrame.size ?? CGSize(width: 1024, height: 768)
+    // SwiftUI keeps the title bar outside the measured settings content, even in a full-size content view.
+    let systemTitleHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height
+    let titleHeight = max(systemTitleHeight, window.map { $0.frame.height - $0.contentLayoutRect.height } ?? 0)
+    return CGSize(width: visible.width - 16, height: visible.height - titleHeight - 16)
+  }
 
-  func updateNSView(_ view: NSView, context: Context) {
-    DispatchQueue.main.async { [weak view] in view?.window?.title = title }
+  func makeNSView(context: Context) -> Reader { Reader() }
+
+  func updateNSView(_ view: Reader, context: Context) {
+    view.title = title
+    view.onSizeChange = onSizeChange
+    view.refresh()
+  }
+
+  final class Reader: NSView {
+    var title = ""
+    var onSizeChange: ((CGSize) -> Void)?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      let center = NotificationCenter.default
+      center.removeObserver(self)
+      guard let window else { return }
+      center.addObserver(self, selector: #selector(refresh(_:)), name: NSWindow.didChangeScreenNotification, object: window)
+      center.addObserver(self, selector: #selector(refresh(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+      refresh()
+    }
+
+    @objc func refresh(_ notification: Notification? = nil) {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, let window else { return }
+        if window.title != title { window.title = title }
+        onSizeChange?(SettingsWindowInfo.availableSize(for: window))
+      }
+    }
   }
 }
 

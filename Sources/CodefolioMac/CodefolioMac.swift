@@ -46,9 +46,9 @@ struct CodefolioMac: App {
     Settings {
       SettingsWorkspace(model: model, navigation: navigation, updates: updates, tools: tools,
                         shortcuts: shortcut)
-        .frame(width: 678, height: 536)
         .modifier(ApplyWorkspaceTheme())
     }
+    .windowResizability(.contentSize)
   }
 
   private func openItem(_ url: URL) {
