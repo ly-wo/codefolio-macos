@@ -23,17 +23,17 @@ struct SettingsWorkspace: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 2) {
+      HStack(spacing: 0.5) {
         ForEach(Page.allCases) { page in
           let active = page == activePage
           Button { navigation.settingsPage = page.rawValue } label: {
             VStack(spacing: 5) {
-              Image(systemName: page.icon).font(.system(size: 18, weight: .medium))
+              Image(systemName: page.icon).font(.system(size: 20, weight: .regular))
               Text(page.title).font(.system(size: 11, weight: active ? .semibold : .regular))
             }
             .foregroundStyle(active ? palette.accent : palette.muted)
-            .frame(minWidth: 0, maxWidth: 64)
-            .frame(height: 47)
+            .frame(minWidth: 0, maxWidth: page == .markdown ? 66 : 56)
+            .frame(height: 50)
             .background(active ? palette.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
             .contentShape(Rectangle())
           }
@@ -43,9 +43,10 @@ struct SettingsWorkspace: View {
         }
       }
       .padding(.horizontal, 12)
-      .padding(.vertical, 7)
+      .padding(.top, 3)
+      .padding(.bottom, 7)
       .frame(maxWidth: .infinity)
-      .background(palette.panel)
+      .background(Color(nsColor: .windowBackgroundColor))
       .fixedSize(horizontal: false, vertical: true)
       .layoutPriority(1)
       Divider()
@@ -56,8 +57,9 @@ struct SettingsWorkspace: View {
           ScrollView {
             pageContent
               .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(.horizontal, 22)
-              .padding(.vertical, 16)
+              .padding(.horizontal, 20)
+              .padding(.top, activePage == .general ? 19 : 16)
+              .padding(.bottom, activePage == .general ? 30 : 16)
           }
           .id(activePage)
           .background(palette.canvas)
@@ -70,7 +72,7 @@ struct SettingsWorkspace: View {
         CubicKeyframe(1.0, duration: 0.22)
       }
     }
-    .frame(width: min(670, availableSize.width))
+    .frame(width: min(660, availableSize.width))
     .frame(maxHeight: availableSize.height)
     .fixedSize(horizontal: false, vertical: true)
     .modifier(SettingsHeightTransition(animate: shouldAnimate))
@@ -114,7 +116,7 @@ struct SettingsWorkspace: View {
       case .theme: "主题"
       case .markdown: "Markdown"
       case .languages: "语言"
-      case .integrations: "集成"
+      case .integrations: "集成功能"
       case .advanced: "高级"
       }
     }
@@ -199,6 +201,8 @@ private struct SettingsWindowInfo: NSViewRepresentable {
       let center = NotificationCenter.default
       center.removeObserver(self)
       guard let window else { return }
+      window.titlebarAppearsTransparent = true
+      window.titlebarSeparatorStyle = .none
       center.addObserver(self, selector: #selector(refresh(_:)), name: NSWindow.didChangeScreenNotification, object: window)
       center.addObserver(self, selector: #selector(refresh(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
       refresh()
@@ -224,8 +228,8 @@ struct PreferenceRow<Content: View>: View {
   }
 
   var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 13) {
-      Text(title).foregroundStyle(.secondary).frame(width: 111, alignment: .trailing)
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      Text(title.isEmpty ? "" : "\(title):").frame(width: 140, alignment: .trailing)
       content.frame(maxWidth: .infinity, alignment: .leading)
     }
   }
@@ -269,57 +273,75 @@ private struct GeneralPreferences: View {
           if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
         }
       }
-      PreferenceRow("设置窗口") {
-        Toggle("平滑过渡动画", isOn: $animateTransitions)
-      }
       PreferenceRow("边栏") {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
           Toggle("显示资料库边栏", isOn: $sidebar)
           Toggle("自动排序文件夹和智能分组", isOn: $autoSort)
         }
       }
       PreferenceRow("片段列表") {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 2) {
           Toggle("紧凑模式", isOn: $compact)
-          HStack {
-            Toggle("显示预览", isOn: $showPreview).frame(width: 126, alignment: .leading)
+            .padding(.bottom, 2)
+          HStack(spacing: 8) {
+            Toggle("显示预览", isOn: $showPreview).frame(width: 120, alignment: .leading)
             Picker("预览内容", selection: $preview) {
               ForEach(SnippetListPreview.allCases) { Text($0.rawValue).tag($0) }
-            }.labelsHidden().frame(width: 166).disabled(!showPreview)
+            }.labelsHidden().frame(width: 170).disabled(!showPreview)
           }
-          HStack {
-            Toggle("显示标签", isOn: $showTags).frame(width: 126, alignment: .leading)
+          HStack(spacing: 8) {
+            Toggle("显示标签", isOn: $showTags).frame(width: 120, alignment: .leading)
             Picker("标签显示方式", selection: $tags) {
               ForEach(TagListDisplay.allCases.filter { $0 != .hidden }) { Text($0.rawValue).tag($0) }
-            }.labelsHidden().frame(width: 166).disabled(!showTags)
+            }.labelsHidden().frame(width: 170).disabled(!showTags)
           }
-          HStack {
-            Toggle("显示分类", isOn: $showCategory).frame(width: 126, alignment: .leading)
+          HStack(spacing: 8) {
+            Toggle("显示分类", isOn: $showCategory).frame(width: 120, alignment: .leading)
             Picker("列表分类", selection: $category) {
               ForEach(SnippetListCategory.allCases) { Text($0.rawValue).tag($0) }
-            }.labelsHidden().frame(width: 166).disabled(!showCategory)
+            }.labelsHidden().frame(width: 170).disabled(!showCategory)
           }
           Toggle("包含子文件夹中的片段", isOn: $includeSubfolders)
+            .padding(.top, 2)
         }
       }
       PreferenceRow("编辑器") {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
           Toggle("始终显示空备注区域", isOn: $showNote)
           Toggle("自动优化过大的图片附件", isOn: $optimizeImages)
           Text("适用于新加入的图片，原文件保持不变。").font(.caption).foregroundStyle(.secondary)
         }
       }
       PreferenceRow("默认语言") {
-        Picker("默认语言", selection: $defaultLanguage) {
-          ForEach(availableLanguages(disabledLanguages, including: defaultLanguage), id: \.self) { Text($0).tag($0) }
-        }.labelsHidden().frame(width: 188)
+        VStack(alignment: .leading, spacing: 9) {
+          Picker("默认语言", selection: $defaultLanguage) {
+            ForEach(availableLanguages(disabledLanguages, including: defaultLanguage), id: \.self) { Text($0).tag($0) }
+          }.labelsHidden().frame(width: 230, height: 24)
+          Text("右键点按资料库中的文件夹，选择“默认语言”可单独设置。")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
       }
-      PreferenceRow("快速查找") { ShortcutRecorder(shortcuts: shortcuts, action: .quick) }
-      PreferenceRow("显示主窗口") { ShortcutRecorder(shortcuts: shortcuts, action: .library) }
+      VStack(alignment: .leading, spacing: 9) {
+        PreferenceRow("快速查找") { ShortcutRecorder(shortcuts: shortcuts, action: .quick, labelWidth: 105) }
+        PreferenceRow("显示主窗口") {
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 24) { windowControls }
+            VStack(alignment: .leading, spacing: 8) { windowControls }
+          }
+        }
+      }
     }
     .onAppear {
       if tags == .hidden { showTags = false; tags = .all }
       launchesAtLogin = SMAppService.mainApp.status == .enabled }
+  }
+
+  @ViewBuilder private var windowControls: some View {
+    ShortcutRecorder(shortcuts: shortcuts, action: .library, labelWidth: 105)
+    HStack(spacing: 8) {
+      Text("设置窗口:")
+      Toggle("平滑过渡动画", isOn: $animateTransitions)
+    }
   }
 
   private func setLogin(_ value: Bool) {

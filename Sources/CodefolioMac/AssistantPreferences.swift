@@ -69,6 +69,7 @@ struct SystemShortcut: Codable, Equatable {
 struct ShortcutRecorder: View {
   @ObservedObject var shortcuts: DesktopShortcut
   let action: SystemShortcutAction
+  var labelWidth: CGFloat = 118
   @State private var monitor: Any?
   @State private var error: String?
 
@@ -79,7 +80,7 @@ struct ShortcutRecorder: View {
           if monitor == nil { start() } else { stop() }
         } label: {
           Text(monitor == nil ? shortcuts.binding(for: action)?.label ?? "录制快捷键" : "按下快捷键…")
-            .frame(minWidth: 118)
+            .frame(minWidth: labelWidth)
         }.accessibilityIdentifier("shortcut-" + action.rawValue)
         Menu {
           Button("恢复默认") { change(action.initial) }
