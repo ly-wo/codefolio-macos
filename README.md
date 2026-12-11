@@ -51,8 +51,8 @@ Codefolio 是一款 macOS 原生代码片段管理器。把反复用到的命令
 ```sh
 ./script/build_and_run.sh --build
 swift run codefolio-release dist/Codefolio.app \
-  https://github.com/ly-wo/codefolio-macos/releases/download/v2.10.0/Codefolio-macOS-universal.zip \
-  dist/release-2.10.0
+  https://github.com/ly-wo/codefolio-macos/releases/download/v2.10.3/Codefolio-macOS-universal.zip \
+  dist/release-2.10.3
 ```
 
 默认使用钥匙串账户 `app.codefolio.native.mac`，可用 `SPARKLE_KEY_ACCOUNT` 指定现有账户，或用 `SPARKLE_KEY_FILE` 指定受保护的密钥文件。公钥必须与应用内置公钥一致。仅在需要让 2.7 及更早的客户端通过原更新源升级时，追加 `--legacy`，将额外生成的签名 `appcast.xml` 一起发布。GitLab 的旧清单还需配置 `direct_asset_path=/appcast.xml`。2.8 起客户端可直接读取 JSON，并在本机向 Sparkle 提供可独立验签的清单。
