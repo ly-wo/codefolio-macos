@@ -113,6 +113,10 @@ final class DesktopShortcut: NSObject, NSApplicationDelegate, ObservableObject {
     setMenuBarVisible(UserDefaults.standard.object(forKey: "showMenuBarHelper") as? Bool ?? true)
   }
 
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    false
+  }
+
   func setMenuBarIcon(_ style: MenuBarIcon.Style, png: Data? = nil) {
     var next = menuBarIcon
     if let png { next.customPNG = png }

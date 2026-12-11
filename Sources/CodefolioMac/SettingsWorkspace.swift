@@ -17,61 +17,32 @@ struct SettingsWorkspace: View {
 
   @State private var availableSize = SettingsWindowInfo.availableSize(for: nil)
 
-  private var activePage: Page { Page(rawValue: navigation.settingsPage) ?? .advanced }
+  private var activePage: SettingsPage { SettingsPage(rawValue: navigation.settingsPage) ?? .advanced }
   private var showingUpdates: Bool { navigation.settingsPage == "updates" }
   private var shouldAnimate: Bool { animateTransitions && !reduceMotion }
   private var palette: WorkspacePalette { WorkspacePalette(scheme: scheme, interface: theme?.overrides ?? ThemeInterface()) }
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 0.5) {
-        ForEach(Page.allCases) { page in
-          let active = page == activePage
-          Button { navigation.settingsPage = page.rawValue } label: {
-            VStack(spacing: 5) {
-              Image(systemName: page.icon).font(.system(size: 20, weight: .regular))
-              Text(page.title).font(.system(size: 11, weight: active ? .semibold : .regular))
-            }
-            .foregroundStyle(active ? palette.accent : palette.muted)
-            .frame(minWidth: 0, maxWidth: page == .markdown ? 66 : 56)
-            .frame(height: 50)
-            .background(active ? palette.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(page.title)
-          .accessibilityAddTraits(active ? .isSelected : [])
+      if showingUpdates {
+        UpdateSettings(updates: updates)
+          .scrollContentBackground(.hidden)
+      } else {
+        ScrollView {
+          pageContent
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, activePage == .general ? 19 : 16)
+            .padding(.bottom, activePage == .general ? 18 : 16)
         }
+        .id(activePage)
       }
-      .padding(.horizontal, 12)
-      .padding(.top, 3)
-      .padding(.bottom, 7)
-      .frame(maxWidth: .infinity)
-      .background(Color(nsColor: .windowBackgroundColor))
-      .fixedSize(horizontal: false, vertical: true)
-      .layoutPriority(1)
-      Divider()
-      Group {
-        if showingUpdates {
-          UpdateSettings(updates: updates)
-            .scrollContentBackground(.hidden)
-        } else {
-          ScrollView {
-            pageContent
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(.horizontal, 20)
-              .padding(.top, activePage == .general ? 19 : 16)
-              .padding(.bottom, activePage == .general ? 18 : 16)
-          }
-          .id(activePage)
-        }
-      }
-      .keyframeAnimator(initialValue: 1.0, trigger: navigation.settingsPage) { [shouldAnimate] content, opacity in
-        content.opacity(shouldAnimate ? opacity : 1)
-      } keyframes: { _ in
-        MoveKeyframe(0.45)
-        CubicKeyframe(1.0, duration: 0.22)
-      }
+    }
+    .keyframeAnimator(initialValue: 1.0, trigger: navigation.settingsPage) { [shouldAnimate] content, opacity in
+      content.opacity(shouldAnimate ? opacity : 1)
+    } keyframes: { _ in
+      MoveKeyframe(0.45)
+      CubicKeyframe(1.0, duration: 0.22)
     }
     .frame(width: min(660, availableSize.width))
     .frame(maxHeight: availableSize.height)
@@ -80,9 +51,12 @@ struct SettingsWorkspace: View {
     // Paint the full animated height even after the form has adopted its new size.
     .background(showingUpdates ? Color(nsColor: .windowBackgroundColor) : palette.canvas)
     .tint(palette.accent)
-    .background(SettingsWindowInfo(title: showingUpdates ? "版本更新" : activePage.title) { size in
-      if size != availableSize { availableSize = size }
-    })
+    .background(SettingsWindowInfo(
+      title: showingUpdates ? "版本更新" : activePage.title,
+      page: activePage,
+      onSelect: { navigation.settingsPage = $0.rawValue },
+      onSizeChange: { if $0 != availableSize { availableSize = $0 } }
+    ))
     .onAppear { tools.attach(model) }
     .alert("Codefolio", isPresented: Binding(
       get: { tools.error != nil }, set: { if !$0 { tools.error = nil } }
@@ -105,35 +79,35 @@ struct SettingsWorkspace: View {
       BackupPreferences(model: model, tools: tools) { navigation.settingsPage = "updates" }
     }
   }
+}
 
-  private enum Page: String, CaseIterable, Identifiable {
-    case general, editor, sync = "data", assistant, theme = "appearance", markdown, languages, integrations, advanced
-    var id: Self { self }
-    var title: String {
-      switch self {
-      case .general: "通用"
-      case .editor: "文本编辑"
-      case .sync: "同步"
-      case .assistant: "助手"
-      case .theme: "主题"
-      case .markdown: "Markdown"
-      case .languages: "语言"
-      case .integrations: "集成功能"
-      case .advanced: "高级"
-      }
+private enum SettingsPage: String, CaseIterable {
+  case general, editor, sync = "data", assistant, theme = "appearance", markdown, languages, integrations, advanced
+  var itemID: NSToolbarItem.Identifier { .init(rawValue) }
+  var title: String {
+    switch self {
+    case .general: "通用"
+    case .editor: "文本编辑"
+    case .sync: "同步"
+    case .assistant: "助手"
+    case .theme: "主题"
+    case .markdown: "Markdown"
+    case .languages: "语言"
+    case .integrations: "集成功能"
+    case .advanced: "高级"
     }
-    var icon: String {
-      switch self {
-      case .general: "gearshape"
-      case .editor: "square.and.pencil"
-      case .sync: "arrow.left.arrow.right"
-      case .assistant: "rectangle.and.text.magnifyingglass"
-      case .theme: "paintbrush"
-      case .markdown: "m.square"
-      case .languages: "curlybraces"
-      case .integrations: "puzzlepiece.extension"
-      case .advanced: "slider.horizontal.3"
-      }
+  }
+  var icon: String {
+    switch self {
+    case .general: "gear"
+    case .editor: "square.and.pencil"
+    case .sync: "cloud"
+    case .assistant: "creditcard"
+    case .theme: "paintbrush"
+    case .markdown: "m.square"
+    case .languages: "curlybraces"
+    case .integrations: "puzzlepiece.extension"
+    case .advanced: "gearshape.2"
     }
   }
 }
@@ -176,6 +150,8 @@ private struct SettingsHeightTransition: ViewModifier {
 
 private struct SettingsWindowInfo: NSViewRepresentable {
   let title: String
+  let page: SettingsPage
+  let onSelect: (SettingsPage) -> Void
   let onSizeChange: (CGSize) -> Void
 
   static func availableSize(for window: NSWindow?) -> CGSize {
@@ -190,12 +166,17 @@ private struct SettingsWindowInfo: NSViewRepresentable {
 
   func updateNSView(_ view: Reader, context: Context) {
     view.title = title
+    view.page = page
+    view.onSelect = onSelect
     view.onSizeChange = onSizeChange
     view.refresh()
   }
 
-  final class Reader: NSView {
+  final class Reader: NSView, NSToolbarDelegate {
+    private let navigationBar = NSToolbar(identifier: "Codefolio.Settings")
     var title = ""
+    var page: SettingsPage = .general
+    var onSelect: ((SettingsPage) -> Void)?
     var onSizeChange: ((CGSize) -> Void)?
 
     override func viewDidMoveToWindow() {
@@ -203,17 +184,49 @@ private struct SettingsWindowInfo: NSViewRepresentable {
       let center = NotificationCenter.default
       center.removeObserver(self)
       guard let window else { return }
-      window.titlebarAppearsTransparent = true
-      window.titlebarSeparatorStyle = .none
+      navigationBar.delegate = self
+      navigationBar.displayMode = .iconAndLabel
+      window.toolbarStyle = .preference
+      window.toolbar = navigationBar
       center.addObserver(self, selector: #selector(refresh(_:)), name: NSWindow.didChangeScreenNotification, object: window)
       center.addObserver(self, selector: #selector(refresh(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
       refresh()
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+      SettingsPage.allCases.map(\.itemID)
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+      toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+      toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+      guard let page = SettingsPage(rawValue: identifier.rawValue) else { return nil }
+      let item = NSToolbarItem(itemIdentifier: identifier)
+      item.label = page.title
+      item.image = NSImage(systemSymbolName: page.icon, accessibilityDescription: nil)
+      item.target = self
+      item.action = #selector(selectPage(_:))
+      return item
+    }
+
+    @objc private func selectPage(_ item: NSToolbarItem) {
+      if let page = SettingsPage(rawValue: item.itemIdentifier.rawValue) { onSelect?(page) }
     }
 
     @objc func refresh(_ notification: Notification? = nil) {
       DispatchQueue.main.async { [weak self] in
         guard let self, let window else { return }
         if window.title != title { window.title = title }
+        if navigationBar.selectedItemIdentifier != page.itemID {
+          navigationBar.selectedItemIdentifier = page.itemID
+        }
         onSizeChange?(SettingsWindowInfo.availableSize(for: window))
       }
     }

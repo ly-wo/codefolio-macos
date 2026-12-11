@@ -195,7 +195,8 @@ struct LibraryWindowChrome: NSViewRepresentable {
         NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window)
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
         if window !== newWindow {
-          Task { @MainActor [weak router] in router?.remove(window) }
+          // The window may already be tearing down. Detach its commands before returning to AppKit.
+          router?.remove(window)
         }
       }
       super.viewWillMove(toWindow: newWindow)
