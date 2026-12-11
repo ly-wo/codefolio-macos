@@ -56,7 +56,17 @@ public indirect enum SmartGroupRule: Codable, Hashable, Sendable {
   }
   private enum Keys: String, CodingKey { case mode, children, field, op, value }
 
+  // CodingKeys would otherwise silently drop extra members and run only part of a future predicate.
+  private struct WireKey: CodingKey {
+    var stringValue: String
+    var intValue: Int? { nil }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { return nil }
+  }
+
   public init(from decoder: Decoder) throws {
+    let keys = try decoder.container(keyedBy: WireKey.self).allKeys
+    guard keys.allSatisfy({ Keys(rawValue: $0.stringValue) != nil }) else { throw InvalidRule() }
     let c = try decoder.container(keyedBy: Keys.self)
     if c.contains(.mode) {
       guard !c.contains(.field), !c.contains(.op), !c.contains(.value) else { throw InvalidRule() }

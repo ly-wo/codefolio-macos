@@ -74,6 +74,7 @@ final class SmartGroupRuleTests: XCTestCase {
   func testInvalidTreesFailAsAWholeIncludingNegations() {
     for json in ["{", "[]", #"{"mode":"all","children":[]}"#,
                  #"{"field":"unknown","op":"yes","value":""}"#,
+                 #"{"field":"tag","op":"isEmpty","value":"","futureProperty":true}"#,
                  #"{"field":"modified","op":"olderThanDays","value":"-1"}"#,
                  #"{"field":"fragmentCount","op":"equals","value":"1.5"}"#,
                  #"{"mode":"none","children":[{"field":"tag","op":"greater","value":"2"}]}"#,
