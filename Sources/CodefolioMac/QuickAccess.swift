@@ -34,6 +34,7 @@ struct QuickAccess: View {
   @State private var draft = Entry()
   @State private var manualLanguage = false
   @State private var captureError: String?
+  @State private var exportingBackup = false
 
   private var palette: WorkspacePalette { WorkspacePalette(scheme: scheme, interface: theme?.overrides ?? ThemeInterface()) }
   private var results: [Entry] {
@@ -149,6 +150,10 @@ struct QuickAccess: View {
   private var optionsMenu: some View {
     Menu {
       Button("打开资料库") { launchLibrary(nil) }
+      Divider()
+      Button("导入…", action: importBackup)
+      Button("导出…", action: exportBackup).disabled(exportingBackup)
+      Divider()
       Button("设置…") { closePanel(); openSettings() }
       Button("版本更新…") {
         navigation.settingsPage = "updates"
@@ -356,6 +361,37 @@ struct QuickAccess: View {
     guard let part else { return }
     NSPasteboard.general.clearContents()
     if NSPasteboard.general.setString(part.content, forType: .string) { feedback = "已复制当前子片段" }
+  }
+
+  private func importBackup() {
+    closePanel()
+    Task { @MainActor in
+      NSApp.activate(ignoringOtherApps: true)
+      BackupFile.openPanel(standalone: true) { url in
+        navigation.openBackupURL = url
+        openLibrary()
+      }
+    }
+  }
+
+  private func exportBackup() {
+    guard !exportingBackup else { return }
+    exportingBackup = true
+    closePanel()
+    Task { @MainActor in
+      defer { exportingBackup = false }
+      NSApp.activate(ignoringOtherApps: true)
+      do {
+        if let count = try await BackupFile.export(from: model, standalone: true) {
+          feedback = "备份已导出，包含 \(count) 个附件。"
+        }
+      } catch {
+        let alert = NSAlert()
+        alert.messageText = "导出失败"
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
+      }
+    }
   }
 
   private func launchLibrary(_ id: String?) {

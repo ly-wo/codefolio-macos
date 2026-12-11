@@ -9,7 +9,7 @@ extension UTType {
 }
 
 enum BackupFile {
-  @MainActor static func openPanel(completion: @escaping (URL) -> Void) {
+  @MainActor static func openPanel(standalone: Bool = false, completion: @escaping (URL) -> Void) {
     let panel = NSOpenPanel()
     panel.title = "选择资料库备份"
     panel.message = "支持 Codefolio 备份、SnippetsLab 备份文件夹及其 ZIP 压缩包。"
@@ -22,7 +22,7 @@ enum BackupFile {
     let finish: (NSApplication.ModalResponse) -> Void = { response in
       if response == .OK, let url = panel.url { completion(url) }
     }
-    if let window = NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) }
+    if !standalone, let window = NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) }
     else { panel.begin(completionHandler: finish) }
   }
 
@@ -39,17 +39,22 @@ enum BackupFile {
     }.value
   }
 
-  @MainActor static func savePanel(completion: @escaping (URL) -> Void) {
+  @MainActor static func export(from model: LibraryModel, standalone: Bool = false) async throws -> Int? {
     let panel = NSSavePanel()
     panel.title = "导出资料库备份"
     panel.allowedContentTypes = [.codefolioLibrary]
     panel.canCreateDirectories = true
     panel.nameFieldStringValue = "Codefolio-\(Date.now.ISO8601Format(.iso8601.year().month().day())).\(LibraryBackup.fileExtension)"
-    let finish: (NSApplication.ModalResponse) -> Void = { response in
-      if response == .OK, let url = panel.url { completion(url) }
+    let response: NSApplication.ModalResponse
+    if !standalone, let window = NSApp.keyWindow {
+      response = await panel.beginSheetModal(for: window)
+    } else {
+      response = await panel.begin()
     }
-    if let window = NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) }
-    else { panel.begin(completionHandler: finish) }
+    guard response == .OK, let url = panel.url else { return nil }
+    let snapshot = LibraryBackup(ledger: model.ledger)
+    try await write(snapshot, to: url, replacingExisting: true)
+    return snapshot.attachmentCount
   }
 }
 

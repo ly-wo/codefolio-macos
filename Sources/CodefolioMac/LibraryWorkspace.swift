@@ -1266,16 +1266,15 @@ struct LibraryWorkspace: View {
   }
 
   private func exportBackup() {
-    BackupFile.savePanel { url in
-      let snapshot = LibraryBackup(ledger: model.ledger)
-      exportingBackup = true
-      Task {
-        defer { exportingBackup = false }
-        do {
-          try await BackupFile.write(snapshot, to: url, replacingExisting: true)
-          status = "备份已导出，包含 \(snapshot.attachmentCount) 个附件。"
-        } catch { model.error = error.localizedDescription }
-      }
+    guard !exportingBackup else { return }
+    exportingBackup = true
+    Task {
+      defer { exportingBackup = false }
+      do {
+        if let count = try await BackupFile.export(from: model) {
+          status = "备份已导出，包含 \(count) 个附件。"
+        }
+      } catch { model.error = error.localizedDescription }
     }
   }
 
