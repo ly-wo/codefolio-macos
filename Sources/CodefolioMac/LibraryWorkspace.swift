@@ -97,9 +97,10 @@ struct LibraryWorkspace: View {
   @State private var pendingImport: LibraryBackup?
   @State private var loadingBackup = false
   @State private var exportingBackup = false
-  @State private var collectionKind: String?
+  @State private var showNewFolder = false
+  @State private var smartGroupDraft: SmartGroupDraft?
+  @AppStorage("expandedLibraryFolderIDs") private var expandedFolderData = Data()
   @State private var collectionName = ""
-  @State private var collectionRule = ""
   @State private var collectionParent: String?
   @State private var status = ""
   @State private var trashedEntries = Set<String>()
@@ -148,7 +149,7 @@ struct LibraryWorkspace: View {
     case let .tag(key): return !entry.deleted && entry.tags.contains { SnippetTags.key($0) == key }
     case let .collection(id):
       guard let collection = model.ledger.entries[id], !collection.deleted, !entry.deleted else { return false }
-      if collection.kind == "group" { return entry.matches(collection.rule) }
+      if collection.kind == "group" { return model.listing.matchesGroup(entry, groupID: id) }
       return includeSubfolders ? folderLineage(entry.folder).contains { $0.id == id } : entry.folder == id
     }
   }
@@ -428,31 +429,51 @@ struct LibraryWorkspace: View {
 
   private func libraryDialogs<Content: View>(_ content: Content) -> some View {
     content
-    .sheet(isPresented: Binding(get: { collectionKind != nil }, set: { if !$0 { collectionKind = nil } })) {
+    .sheet(isPresented: $showNewFolder) {
       VStack(alignment: .leading, spacing: 14) {
-        Text(collectionKind == "group" ? "新建智能分组" : "新建文件夹").font(.title2.weight(.semibold))
+        Text("新建文件夹").font(.title2.weight(.semibold))
         TextField("名称", text: $collectionName)
-        if collectionKind == "group" {
-          TextField("匹配关键词，以空格分隔", text: $collectionRule)
-        } else {
-          Picker("上级文件夹", selection: $collectionParent) {
-            Text("顶层").tag(String?.none)
-            ForEach(model.collections.filter { $0.kind == "folder" }) { folder in
-              Text(folder.title).tag(Optional(folder.id))
-            }
+        Picker("上级文件夹", selection: $collectionParent) {
+          Text("顶层").tag(String?.none)
+          ForEach(model.collections.filter { $0.kind == "folder" }) { folder in
+            Text(folderLineage(folder.id).map(\.title).joined(separator: " / ")).tag(Optional(folder.id))
           }
         }
         HStack {
           Spacer()
-          Button("取消") { collectionKind = nil }.keyboardShortcut(.cancelAction)
+          Button("取消") { showNewFolder = false }.keyboardShortcut(.cancelAction)
           Button("保存") {
-            var entry = Entry(title: collectionName, kind: collectionKind ?? "folder",
-                              folder: collectionParent, fragments: [])
-            entry.rule = collectionRule
-            if model.save(entry) { scope = .collection(entry.id); collectionKind = nil }
+            let entry = Entry(title: collectionName.trimmingCharacters(in: .whitespacesAndNewlines),
+                              kind: "folder", folder: collectionParent, fragments: [])
+            if model.save(entry) {
+              setExpandedFolders(expandedFolders.union(folderLineage(collectionParent).map(\.id)))
+              sidebarFilter = ""
+              search = ""
+              scope = .collection(entry.id)
+              showNewFolder = false
+            }
           }.keyboardShortcut(.defaultAction).disabled(collectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
       }.padding(22).frame(width: 380)
+    }
+    .sheet(item: $smartGroupDraft) { draft in
+      SmartGroupEditor(draft: draft) { name, rule in
+        if let original = draft.original, model.ledger.entries[original.id] != original {
+          model.error = "智能群组已更改，请重新打开后编辑。"
+          return false
+        }
+        var group = draft.original ?? Entry(title: name, kind: "group", fragments: [])
+        group.title = name
+        if draft.original == nil || rule != draft.rule {
+          do { group.rule = try rule.stored() }
+          catch { model.error = error.localizedDescription; return false }
+        }
+        guard model.save(group) else { return false }
+        sidebarFilter = ""
+        search = ""
+        scope = .collection(group.id)
+        return true
+      }
     }
     .onChange(of: navigation.openBackupURL, initial: true) {
       guard snippetID == nil, let url = navigation.openBackupURL else { return }
@@ -494,9 +515,13 @@ struct LibraryWorkspace: View {
       ("回收站", "trash", .trash),
     ]
     let visibleScopes = libraryScopes.filter { matches($0.title) }
-    let collections = model.collections.filter { matches($0.title) }
-    let folders = collections.filter { $0.kind == "folder" }
-    let groups = collections.filter { $0.kind == "group" }
+    let collections = model.collections
+    let folders = FolderOutline.rows(in: collections.filter { $0.kind == "folder" },
+                                    expanded: expandedFolders, filter: term, sortedByTitle: autoSortCollections)
+    let visibleGroups = collections.filter { $0.kind == "group" && matches($0.title) }
+    let groups = autoSortCollections ? visibleGroups.sorted {
+      $0.title.localizedStandardCompare($1.title) == .orderedAscending
+    } : visibleGroups
     let tags = catalog.sorted(by: tagSort).filter { matches($0.name) }
     return List {
       if !visibleScopes.isEmpty {
@@ -510,20 +535,27 @@ struct LibraryWorkspace: View {
       }
       if term.isEmpty || !folders.isEmpty {
         Section {
-          collectionRows(folders, kind: "folder")
+          ForEach(folders) { row in folderRow(row, filtering: !term.isEmpty) }
         } header: {
           Text("文件夹").frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .contextMenu { Button("新建文件夹…") { beginCollection("folder") } }
+            .contextMenu { newCollectionActions(parent: nil) }
         }
       }
       if term.isEmpty || !groups.isEmpty {
         Section {
-          collectionRows(groups, kind: "group")
+          ForEach(groups) { item in
+            scopeRow(item.title, symbol: "folder.badge.gearshape", destination: .collection(item.id))
+              .contextMenu {
+                Button("编辑智能群组…") { editGroup(item) }
+                Divider()
+                addActions(parent: nil)
+              }
+          }
         } header: {
-          Text("智能分组").frame(maxWidth: .infinity, alignment: .leading)
+          Text("智能群组").frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .contextMenu { Button("新建智能分组…") { beginCollection("group") } }
+            .contextMenu { newCollectionActions(parent: nil) }
         }
       }
       if !tags.isEmpty {
@@ -1148,7 +1180,7 @@ struct LibraryWorkspace: View {
     }
   }
 
-  private func scopeRow(_ title: String, symbol: String, destination: Destination, nested: Bool = false,
+  private func scopeRow(_ title: String, symbol: String, destination: Destination,
                         count: Int? = nil, color: Color? = nil, targeting: Bool = false) -> some View {
     let active = scope == destination
     return Button {
@@ -1165,7 +1197,6 @@ struct LibraryWorkspace: View {
       }
       .frame(minHeight: 27)
       .padding(.horizontal, 7)
-      .padding(.leading, nested ? 9 : 0)
       .background(targeting ? palette.accent.opacity(0.26) : active
                   ? (windowActivity == .inactive ? palette.color(.sidebarInactive, fallback: palette.selection) : palette.selection)
                   : .clear, in: RoundedRectangle(cornerRadius: 5))
@@ -1176,30 +1207,52 @@ struct LibraryWorkspace: View {
     .listRowInsets(EdgeInsets(top: 0, leading: 5, bottom: 0, trailing: 5))
   }
 
-  private func collectionRows(_ items: [Entry], kind: String) -> some View {
-    let visibleIDs = Set(items.map(\.id))
-    let ordered = autoSortCollections ? items.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } : items
-    return ForEach(ordered) { item in
-      scopeRow(item.title, symbol: kind == "folder" ? "folder" : "line.3.horizontal.decrease",
-               destination: .collection(item.id), nested: item.folder.map(visibleIDs.contains) ?? false)
-        .contextMenu {
-          addActions(parent: item.kind == "folder" ? item.id : nil)
-          if item.kind == "folder" {
-            Menu("默认语言") {
-              Picker("文件夹默认语言", selection: Binding(
-                get: { folderLanguages[item.id] ?? "" },
-                set: { language in
-                  var saved = folderLanguages
-                  saved[item.id] = language.isEmpty ? nil : language
-                  if let bytes = try? JSONEncoder().encode(saved) { folderLanguageData = bytes }
-                }
-              )) {
-                Text("跟随通用设置").tag("")
-                ForEach(availableLanguages(disabledLanguages), id: \.self) { Text($0).tag($0) }
-              }.pickerStyle(.inline)
-            }
-          }
+  private var expandedFolders: Set<String> {
+    (try? JSONDecoder().decode(Set<String>.self, from: expandedFolderData)) ?? []
+  }
+
+  private func setExpandedFolders(_ folders: Set<String>) {
+    if let encoded = try? JSONEncoder().encode(folders) { expandedFolderData = encoded }
+  }
+
+  private func folderRow(_ row: FolderOutline.Row, filtering: Bool) -> some View {
+    let item = row.folder
+    return HStack(spacing: 0) {
+      if row.hasChildren {
+        Button {
+          var updated = expandedFolders
+          if row.expanded { updated.remove(item.id) } else { updated.insert(item.id) }
+          setExpandedFolders(updated)
+        } label: {
+          Image(systemName: row.expanded ? "chevron.down" : "chevron.right")
+            .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+            .frame(width: 13, height: 24).contentShape(Rectangle())
         }
+        .buttonStyle(.plain).disabled(filtering)
+        .accessibilityLabel((row.expanded ? "收起" : "展开") + item.title)
+      } else {
+        Color.clear.frame(width: 13, height: 1).accessibilityHidden(true)
+      }
+      scopeRow(item.title, symbol: "folder", destination: .collection(item.id),
+               color: sidebarIconColor ? Color(nsColor: .systemBlue) : palette.muted)
+    }
+    .padding(.leading, CGFloat(row.depth) * 16)
+    .listRowInsets(EdgeInsets(top: 0, leading: 3, bottom: 0, trailing: 5))
+    .contextMenu {
+      addActions(parent: item.id)
+      Menu("默认语言") {
+        Picker("文件夹默认语言", selection: Binding(
+          get: { folderLanguages[item.id] ?? "" },
+          set: { language in
+            var saved = folderLanguages
+            saved[item.id] = language.isEmpty ? nil : language
+            if let bytes = try? JSONEncoder().encode(saved) { folderLanguageData = bytes }
+          }
+        )) {
+          Text("跟随通用设置").tag("")
+          ForEach(availableLanguages(disabledLanguages), id: \.self) { Text($0).tag($0) }
+        }.pickerStyle(.inline)
+      }
     }
   }
 
@@ -1212,15 +1265,25 @@ struct LibraryWorkspace: View {
   private func addActions(parent: String?) -> some View {
     Button("新建片段") { createSnippet(in: parent) }
     Divider()
-    Button(parent == nil ? "新建文件夹…" : "新建子文件夹…") { beginCollection("folder", parent: parent) }
-    Button("新建智能分组…") { beginCollection("group") }
+    newCollectionActions(parent: parent)
   }
 
-  private func beginCollection(_ kind: String, parent: String? = nil) {
-    collectionName = ""
-    collectionRule = ""
-    collectionParent = parent
-    collectionKind = kind
+  @ViewBuilder
+  private func newCollectionActions(parent: String?) -> some View {
+    Button(parent == nil ? "新建文件夹…" : "新建子文件夹…") {
+      collectionName = ""
+      collectionParent = parent
+      showNewFolder = true
+    }
+    Button("新建智能群组…") { smartGroupDraft = SmartGroupDraft() }
+  }
+
+  private func editGroup(_ entry: Entry) {
+    guard let rule = SmartGroupRule(stored: entry.rule) else {
+      model.error = "此智能群组的规则格式不受支持。"
+      return
+    }
+    smartGroupDraft = SmartGroupDraft(original: entry, rule: rule)
   }
 
   private func createSnippet(in folderID: String? = nil, content: String = "") {
