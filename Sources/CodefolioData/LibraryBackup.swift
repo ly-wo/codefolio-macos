@@ -7,6 +7,8 @@ public struct LibraryBackup: Sendable {
   public static let fileExtension = "codefoliolibrary"
   public let entries: [Entry]
   public let createdAt: Date?
+  public let snippetsLab: Bool
+  public let importNotes: [String]
   public var attachmentCount: Int {
     entries.reduce(0) { count, entry in
       count + entry.fragments.reduce(0) { $0 + $1.attachments.count }
@@ -16,6 +18,8 @@ public struct LibraryBackup: Sendable {
   public init(ledger: Ledger) {
     entries = ledger.entries.values.sorted { $0.id < $1.id }
     createdAt = .now
+    snippetsLab = false
+    importNotes = []
   }
 
   /// Sync acknowledgements can change the server version without changing the portable contents.
@@ -29,7 +33,9 @@ public struct LibraryBackup: Sendable {
     }
   }
 
-  private init(entries: [Entry], createdAt: Date?) {
+  init(entries: [Entry], createdAt: Date?, snippetsLab: Bool = false, importNotes: [String] = []) {
+    self.snippetsLab = snippetsLab
+    self.importNotes = importNotes
     self.entries = entries
     self.createdAt = createdAt
   }
@@ -85,16 +91,26 @@ public struct LibraryBackup: Sendable {
   public static func read(from url: URL) throws -> LibraryBackup {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-    let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+    let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
+    guard values.isSymbolicLink != true else { throw Failure.invalid }
+    if values.isDirectory == true { return try SnippetsLabSource.directory(url) }
     guard values.isRegularFile == true else { throw Failure.invalid }
     if url.pathExtension.lowercased() == "json" {
       guard values.fileSize ?? 0 <= metadataLimit else { throw Failure.capacity }
-      return try readLegacy(Data(contentsOf: url))
+      let data = try Data(contentsOf: url)
+      struct Header: Decodable { let schema: String? }
+      if (try? JSONDecoder().decode(Header.self, from: data))?.schema != nil {
+        return try SnippetsLabSource.standalone(data, at: url)
+      }
+      return try readLegacy(data)
     }
     guard values.fileSize ?? 0 <= payloadLimit + metadataLimit else { throw Failure.capacity }
     do {
-      return try readArchive(Archive(url: url, accessMode: .read))
-    } catch let error as Failure { throw error }
+      let archive = try Archive(url: url, accessMode: .read)
+      if archive[manifestPath] != nil || url.pathExtension.lowercased() == fileExtension { return try readArchive(archive) }
+      return try SnippetsLabSource.zip(archive)
+    } catch let error as SnippetsLabSource.Failure { throw error }
+    catch let error as Failure { throw error }
     catch Archive.ArchiveError.invalidCRC32 { throw Failure.checksum }
     catch let error as LibraryError { throw error }
     catch { throw Failure.invalid }

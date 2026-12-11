@@ -9,7 +9,22 @@ extension UTType {
 }
 
 enum BackupFile {
-  static let readableTypes: [UTType] = [.codefolioLibrary, .json]
+  @MainActor static func openPanel(completion: @escaping (URL) -> Void) {
+    let panel = NSOpenPanel()
+    panel.title = "选择资料库备份"
+    panel.message = "支持 Codefolio 备份、SnippetsLab 备份文件夹及其 ZIP 压缩包。"
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = true
+    panel.allowsMultipleSelection = false
+    panel.treatsFilePackagesAsDirectories = false
+    panel.allowedContentTypes = [.codefolioLibrary, .zip, .json, .folder, .package,
+                                 UTType(filenameExtension: "snippetslab-backup") ?? .package]
+    let finish: (NSApplication.ModalResponse) -> Void = { response in
+      if response == .OK, let url = panel.url { completion(url) }
+    }
+    if let window = NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) }
+    else { panel.begin(completionHandler: finish) }
+  }
 
   static func read(_ url: URL) async throws -> LibraryBackup {
     try await Task.detached(priority: .userInitiated) { try LibraryBackup.read(from: url) }.value
@@ -43,6 +58,7 @@ struct BackupInspector: View {
   @State private var selectedEntry: String?
   @State private var selectedFragment: String?
   @State private var query = ""
+  @State private var showsNotes = false
   @State private var attachmentURL: URL?
   @State private var error: String?
   private var snippets: [Entry] {
@@ -113,6 +129,23 @@ struct BackupInspector: View {
           }
         }.padding(10).frame(minWidth: 305, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       } else { ContentUnavailableView("没有匹配的片段", systemImage: "tray") }
+    }
+    .safeAreaInset(edge: .top, spacing: 0) {
+      if backup.snippetsLab {
+        HStack {
+          Label("SnippetsLab 备份", systemImage: "archivebox")
+          Spacer()
+          if !backup.importNotes.isEmpty {
+            Button("查看转换说明") { showsNotes = true }
+              .popover(isPresented: $showsNotes) {
+                VStack(alignment: .leading, spacing: 8) {
+                  Text("转换说明").font(.headline)
+                  ForEach(backup.importNotes, id: \.self) { Text($0) }
+                }.font(.callout).padding().frame(width: 340, alignment: .leading)
+              }
+          }
+        }.font(.caption).padding(8).background(.bar)
+      }
     }
     .quickLookPreview($attachmentURL)
     .onChange(of: attachmentURL) { before, _ in

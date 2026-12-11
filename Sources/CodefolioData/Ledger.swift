@@ -185,13 +185,14 @@ public struct Ledger: Codable, Equatable {
     for (id, record) in snapshot {
       var restored = record
       restored.version = entries[id]?.version
-      if let current = entries[id] {
+      if backup.snippetsLab && entries[id] == restored { continue }
+      if !backup.snippetsLab, let current = entries[id] {
         let savedTimestamp = restored.modified
         restored.modified = current.modified
         if current == restored { continue }
         restored.modified = savedTimestamp
       }
-      try updated.save(restored)
+      try updated.save(restored, preservingTimestamp: backup.snippetsLab)
       changes += 1
     }
     for var current in entries.values where snapshot[current.id] == nil && !current.deleted {

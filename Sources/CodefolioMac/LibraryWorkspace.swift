@@ -94,7 +94,6 @@ struct LibraryWorkspace: View {
   @FocusState private var searchFocused: Bool
   @State private var showSearchFilters = false
   @State private var showSearchHelp = false
-  @State private var importing = false
   @State private var pendingImport: LibraryBackup?
   @State private var loadingBackup = false
   @State private var exportingBackup = false
@@ -454,9 +453,6 @@ struct LibraryWorkspace: View {
           }.keyboardShortcut(.defaultAction).disabled(collectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
       }.padding(22).frame(width: 380)
-    }
-    .fileImporter(isPresented: $importing, allowedContentTypes: BackupFile.readableTypes) { result in
-      run { importBackupFile(try result.get()) }
     }
     .onChange(of: navigation.openBackupURL, initial: true) {
       guard snippetID == nil, let url = navigation.openBackupURL else { return }
@@ -1106,7 +1102,7 @@ struct LibraryWorkspace: View {
       Divider()
       Button("从剪贴板新建", action: createFromClipboard)
       Divider()
-      Button("导入资料库备份…") { importing = true }.disabled(loadingBackup)
+      Button("导入资料库备份…") { BackupFile.openPanel(completion: importBackupFile) }.disabled(loadingBackup)
       Button("导出资料库备份…", action: exportBackup).disabled(exportingBackup)
       Divider()
       Button("立即同步") { Task { await model.sync(force: true) } }

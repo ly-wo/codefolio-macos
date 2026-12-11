@@ -10,7 +10,6 @@ struct BackupPreferences: View {
   @AppStorage("localDiagnostics") private var diagnostics = false
   @AppStorage("diagnosticLaunchCount") private var launchCount = 0
   @State private var choosingDirectory = false
-  @State private var importing = false
   @State private var browse = false
   @State private var selected: URL?
   @State private var pendingRestore: LibraryBackup?
@@ -107,9 +106,6 @@ struct BackupPreferences: View {
         try tools.setBackupDirectory(url)
       }
     }
-    .fileImporter(isPresented: $importing, allowedContentTypes: BackupFile.readableTypes) { selection in
-      run { selectBackup(try selection.get()) }
-    }
     .alert("恢复所选资料库备份？", isPresented: Binding(
       get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }
     )) {
@@ -169,9 +165,9 @@ struct BackupPreferences: View {
         }.frame(height: 205)
       }
       HStack {
-        Button("选择备份文件…") {
+        Button("选择备份文件或文件夹…") {
           browse = false
-          DispatchQueue.main.async { importing = true }
+          DispatchQueue.main.async { BackupFile.openPanel(completion: selectBackup) }
         }.disabled(loading)
         Spacer()
         if loading { ProgressView().controlSize(.small) }
