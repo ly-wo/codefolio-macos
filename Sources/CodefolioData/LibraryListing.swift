@@ -6,6 +6,45 @@ public final class LibraryListing {
   private let documents: [String: Entry]
   private var lastSearch: (query: String, filter: String, results: [Entry])?
 
+  private struct CachedRule {
+    let rule: SmartGroupRule?
+    let usesFolderNames: Bool
+
+    init(_ stored: String) {
+      rule = SmartGroupRule(stored: stored)
+      usesFolderNames = rule?.usesFolderNames ?? false
+    }
+  }
+
+  private var groupRules: [String: CachedRule] = [:]
+  private var folderPaths: [String: [String]] = [:]
+
+  public func matchesGroup(_ entry: Entry, groupID: String) -> Bool {
+    guard entry.kind == "snippet", !entry.deleted,
+          let group = documents[groupID], group.kind == "group", !group.deleted else { return false }
+    let cached: CachedRule
+    if let existing = groupRules[groupID] { cached = existing }
+    else {
+      cached = CachedRule(group.rule)
+      groupRules[groupID] = cached
+    }
+    guard let rule = cached.rule else { return false }
+    let names = cached.usesFolderNames ? folderNames(for: entry.folder) : []
+    return rule.evaluate(entry, folderNames: names, now: .now)
+  }
+
+  private func folderNames(for id: String?) -> [String] {
+    guard let id else { return [] }
+    if let names = folderPaths[id] { return names }
+    var names: [String] = [], seen = Set<String>(), next: String? = id
+    while let current = next, seen.insert(current).inserted, let folder = documents[current], folder.kind == "folder" {
+      names.append(folder.title)
+      next = folder.folder
+    }
+    folderPaths[id] = names
+    return names
+  }
+
   init(_ documents: [String: Entry]) {
     self.documents = documents
   }
