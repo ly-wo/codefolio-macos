@@ -9,6 +9,16 @@ public struct LibraryBackup: Sendable {
   public let createdAt: Date?
   public let snippetsLab: Bool
   public let importNotes: [String]
+  fileprivate struct SyncHeader: Codable, Sendable {
+    let version: Int
+    let library: String
+    let revision: Int
+    let legacyETag: String?
+  }
+
+  private var webDAV: SyncHeader?
+  private var lastOperations: [String: String] = [:]
+
   public var attachmentCount: Int {
     entries.reduce(0) { count, entry in
       count + entry.fragments.reduce(0) { $0 + $1.attachments.count }
@@ -59,7 +69,7 @@ public struct LibraryBackup: Sendable {
     let entries: [Entry]
   }
 
-  private struct Manifest: Codable {
+  fileprivate struct Manifest: Codable {
     var format = LibraryBackup.identifier
     var version = 1
     let createdAt: String
@@ -67,19 +77,23 @@ public struct LibraryBackup: Sendable {
     let recordCount: Int
     let attachmentCount: Int
     let storedAttachmentCount: Int
+    var webDAV: SyncHeader?
   }
 
-  private struct Record: Codable {
+  fileprivate struct Record: Codable {
     let entry: Entry
     let attachments: [String: [Reference]]
+    var syncVersion: Int?
+    var lastOperation: String?
   }
 
-  private struct Reference: Codable {
+  fileprivate struct Reference: Codable {
     let name: String
     let sha256: String
     let byteCount: Int
   }
 
+  fileprivate static let syncDecodingKey = CodingUserInfoKey(rawValue: "app.codefolio.webDAV")!
   private static let identifier = "app.codefolio.library-backup"
   private static let manifestPath = "manifest.json"
   private static let libraryPath = "library.json"
@@ -87,6 +101,39 @@ public struct LibraryBackup: Sendable {
   private static let metadataLimit = 100 * 1024 * 1024
   private static let payloadLimit = 512 * 1024 * 1024
   private static let fileLimit = 100_000
+
+  static let maximumArchiveBytes = payloadLimit + metadataLimit
+
+  static func readForWebDAV(from url: URL) throws -> (snapshot: WebDAVSnapshot, needsInitialization: Bool) {
+    let archive = try Archive(url: url, accessMode: .read)
+    let backup = try readArchive(archive, forSync: true)
+    var snapshot = WebDAVSnapshot()
+    if let header = backup.webDAV {
+      guard header.version == 1 else { throw Failure.version(header.version) }
+      snapshot.library = header.library
+      snapshot.revision = header.revision
+      snapshot.legacyETag = header.legacyETag
+      snapshot.lastOperations = backup.lastOperations
+      snapshot.entries = Dictionary(uniqueKeysWithValues: backup.entries.map { ($0.id, $0) })
+      try snapshot.validate(bound: nil)
+    } else {
+      for var entry in backup.entries.sorted(by: { $0.id < $1.id }) {
+        snapshot.revision += 1
+        entry.version = snapshot.revision
+        snapshot.entries[entry.id] = entry
+      }
+    }
+    return (snapshot, backup.webDAV == nil)
+  }
+
+  static func writeWebDAV(_ snapshot: WebDAVSnapshot, to url: URL) throws {
+    try snapshot.validate(bound: nil)
+    var backup = Self(entries: snapshot.entries.values.sorted { $0.id < $1.id }, createdAt: .now)
+    backup.webDAV = SyncHeader(version: 1, library: snapshot.library, revision: snapshot.revision,
+                               legacyETag: snapshot.legacyETag)
+    backup.lastOperations = snapshot.lastOperations
+    try backup.write(to: url)
+  }
 
   public static func read(from url: URL) throws -> LibraryBackup {
     let scoped = url.startAccessingSecurityScopedResource()
@@ -174,13 +221,14 @@ public struct LibraryBackup: Sendable {
           entry.fragments[index].attachments = []
         }
       }
-      records.append(Record(entry: entry, attachments: references))
+      records.append(Record(entry: entry, attachments: references,
+                            syncVersion: webDAV == nil ? nil : original.version, lastOperation: lastOperations[entry.id]))
     }
     let library = try Ledger.encode(records)
     guard library.count <= Self.metadataLimit else { throw Failure.capacity }
     let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(createdAt ?? .now)
     let manifest = Manifest(createdAt: stamp, librarySHA256: Self.digest(library),
-                            recordCount: records.count, attachmentCount: count, storedAttachmentCount: blobs.count)
+                            recordCount: records.count, attachmentCount: count, storedAttachmentCount: blobs.count, webDAV: webDAV)
     return (try Ledger.encode(manifest), library, blobs)
   }
 
@@ -200,7 +248,7 @@ public struct LibraryBackup: Sendable {
     }
   }
 
-  private static func readArchive(_ archive: Archive) throws -> Self {
+  private static func readArchive(_ archive: Archive, forSync: Bool = false) throws -> Self {
     var paths: [String: ZIPFoundation.Entry] = [:]
     var expanded: UInt64 = 0
     var directorySeen = false
@@ -228,6 +276,7 @@ public struct LibraryBackup: Sendable {
     guard let manifestFile = paths.removeValue(forKey: manifestPath),
           let libraryFile = paths.removeValue(forKey: libraryPath) else { throw Failure.incomplete }
     let decoder = JSONDecoder()
+    decoder.userInfo[syncDecodingKey] = forSync
     let manifest = try decoder.decode(Manifest.self, from: extract(manifestFile, from: archive))
     guard manifest.format == identifier else { throw Failure.invalid }
     guard manifest.version == 1 else { throw Failure.version(manifest.version) }
@@ -242,8 +291,9 @@ public struct LibraryBackup: Sendable {
     var logicalBytes = 0
     var count = 0
     let entries = try records.map { record in
+      if forSync, manifest.webDAV == nil, record.syncVersion != nil || record.lastOperation != nil { throw Failure.invalid }
       var entry = record.entry
-      entry.version = nil
+      entry.version = forSync ? record.syncVersion : nil
       guard record.attachments.keys.allSatisfy(Set(entry.fragments.map(\.id)).contains),
             entry.fragments.allSatisfy({ $0.attachments.isEmpty }) else { throw Failure.invalid }
       for index in entry.fragments.indices {
@@ -272,7 +322,12 @@ public struct LibraryBackup: Sendable {
     }
     guard count == manifest.attachmentCount, cache.count == paths.count else { throw Failure.incomplete }
     let date = try Date(manifest.createdAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-    return Self(entries: entries, createdAt: date)
+    var result = Self(entries: entries, createdAt: date)
+    if forSync {
+      result.webDAV = manifest.webDAV
+      for record in records { result.lastOperations[record.entry.id] = record.lastOperation }
+    }
+    return result
   }
 
   private static func extract(_ file: ZIPFoundation.Entry, from archive: Archive) throws -> Data {
@@ -302,6 +357,36 @@ public struct LibraryBackup: Sendable {
         guard seen.insert(entry.id).inserted, Set(entry.fragments.map(\.id)).count == entry.fragments.count
         else { throw Failure.invalid }
       }
+    }
+  }
+}
+
+// Backup restore only consumes portable contents. Sync readers also decode and validate the
+// optional protocol fields. A future WebDAV header need not prevent recovery of intact data.
+extension LibraryBackup.Manifest {
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    format = try c.decode(String.self, forKey: .format)
+    version = try c.decode(Int.self, forKey: .version)
+    createdAt = try c.decode(String.self, forKey: .createdAt)
+    librarySHA256 = try c.decode(String.self, forKey: .librarySHA256)
+    recordCount = try c.decode(Int.self, forKey: .recordCount)
+    attachmentCount = try c.decode(Int.self, forKey: .attachmentCount)
+    storedAttachmentCount = try c.decode(Int.self, forKey: .storedAttachmentCount)
+    if decoder.userInfo[LibraryBackup.syncDecodingKey] as? Bool == true {
+      webDAV = try c.decodeIfPresent(LibraryBackup.SyncHeader.self, forKey: .webDAV)
+    }
+  }
+}
+
+extension LibraryBackup.Record {
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    entry = try c.decode(Entry.self, forKey: .entry)
+    attachments = try c.decode([String: [LibraryBackup.Reference]].self, forKey: .attachments)
+    if decoder.userInfo[LibraryBackup.syncDecodingKey] as? Bool == true {
+      syncVersion = try c.decodeIfPresent(Int.self, forKey: .syncVersion)
+      lastOperation = try c.decodeIfPresent(String.self, forKey: .lastOperation)
     }
   }
 }

@@ -359,7 +359,8 @@ public final class LibraryModel: ObservableObject {
       let client = try WebDAVClient(settings: settings, password: password)
       defer { client.close() }
       let sameDirectory = ledger.webDAV?.pointsToSameDirectory(as: settings) == true
-      let id = try await client.connect(bound: sameDirectory ? ledger.library : nil, createDirectory: createDirectory)
+      let id = try await client.connect(bound: sameDirectory ? ledger.library : nil,
+                                        minimumRevision: sameDirectory ? ledger.cursor : 0, createDirectory: createDirectory)
       try Vault.set(password, service: webDAVService(id))
       try commit {
         if $0.webDAV == nil || $0.library != id { try $0.resetRemoteVersions() }

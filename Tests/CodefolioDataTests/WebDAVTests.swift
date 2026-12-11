@@ -117,3 +117,97 @@ final class WebDAVTests: XCTestCase {
     XCTAssertTrue(final.entries.values.contains { $0.conflictOf == entry.id })
   }
 }
+
+extension WebDAVTests {
+  func testSyncArchiveRestoresThroughBackupReaderAndPreservesRetryState() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".codefoliolibrary")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let original = Attachment(name: "原件.bin", data: Data([0, 255, 10, 128, 42]))
+    var fragment = Fragment(title: "源码", language: "Swift", content: "let n = 42")
+    fragment.attachments = [original, original]
+    var entry = Entry(title: "片段", fragments: [fragment])
+    entry.deleted = true
+    var source = WebDAVSnapshot()
+    let operation = Outbox(operation: UUID().uuidString.lowercased(), base: 0, document: entry)
+    _ = try source.accept(operation)
+    source.legacyETag = "\"legacy-tag\""
+    try LibraryBackup.writeWebDAV(source, to: file)
+
+    let backup = try LibraryBackup.read(from: file)
+    XCTAssertEqual(backup.entries, [entry])
+    let (snapshot, needsInitialization) = try LibraryBackup.readForWebDAV(from: file)
+    XCTAssertFalse(needsInitialization)
+    XCTAssertEqual(snapshot.legacyETag, source.legacyETag)
+    XCTAssertEqual(snapshot.library, source.library)
+    XCTAssertEqual(snapshot.entries, source.entries)
+    XCTAssertEqual(snapshot.lastOperations, source.lastOperations)
+    var retry = snapshot
+    XCTAssertEqual(try retry.accept(operation).status, "ok")
+    XCTAssertEqual(retry.revision, source.revision)
+  }
+
+  func testPortableBackupCanSeedWebDAVInStableIDOrder() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".codefoliolibrary")
+    defer { try? FileManager.default.removeItem(at: file) }
+    var ledger = Ledger()
+    try ledger.save(Entry(title: "第一条"))
+    try ledger.save(Entry(title: "第二条"))
+    try LibraryBackup(ledger: ledger).write(to: file)
+    let (snapshot, needsInitialization) = try LibraryBackup.readForWebDAV(from: file)
+    XCTAssertTrue(needsInitialization)
+    XCTAssertEqual(snapshot.revision, 2)
+    XCTAssertEqual(snapshot.entries.keys.sorted().map { snapshot.entries[$0]?.version }, [1, 2])
+    XCTAssertTrue(snapshot.lastOperations.isEmpty)
+  }
+
+  func testBoundSyncMigratesLegacyFileOnceAndDetectsOlderWriter() async throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let address = env["CODEFOLIO_WEBDAV_TEST_URL"], let base = URL(string: address),
+          let password = env["CODEFOLIO_WEBDAV_TEST_PASSWORD"] else { throw XCTSkip("Provide a writable WebDAV test directory.") }
+    let dir = base.appendingPathComponent("migration-" + UUID().uuidString, isDirectory: true)
+    let legacy = dir.appendingPathComponent("codefolio-library-v1.json")
+    let package = dir.appendingPathComponent("codefolio-library.codefoliolibrary")
+    func http(_ method: String, _ url: URL, _ body: Data? = nil) async throws -> (Data, Int) {
+      var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+      req.httpMethod = method
+      req.httpBody = body
+      let credentials = Data("codefolio-test:\(password)".utf8).base64EncodedString()
+      req.setValue("Basic " + credentials, forHTTPHeaderField: "Authorization")
+      let (data, response) = try await URLSession.shared.data(for: req)
+      return (data, try XCTUnwrap(response as? HTTPURLResponse).statusCode)
+    }
+    let (_, created) = try await http("MKCOL", dir)
+    XCTAssertEqual(created, 201)
+    let client = try WebDAVClient(settings: .init(address: dir.absoluteString, username: "codefolio-test"), password: password)
+    defer { client.close() }
+    var source = WebDAVSnapshot()
+    var fragment = Fragment(content: "迁移前的片段")
+    fragment.attachments = [Attachment(name: "archive.bin", data: Data([0, 255, 64, 127]))]
+    let operation = Outbox(operation: UUID().uuidString.lowercased(), base: 0, document: Entry(title: "迁移", fragments: [fragment]))
+    _ = try source.accept(operation)
+    let bytes = try Ledger.encode(source)
+    let (_, put) = try await http("PUT", legacy, bytes)
+    XCTAssertEqual(put, 201)
+    let (migrated, replies) = try await client.exchange([operation], library: source.library, minimumRevision: source.revision)
+    XCTAssertEqual(migrated.entries, source.entries)
+    XCTAssertEqual(migrated.revision, source.revision)
+    XCTAssertEqual(replies.first?.status, "ok")
+    let (original, _) = try await http("GET", legacy)
+    XCTAssertEqual(original, bytes)
+    let (download, status) = try await http("GET", package)
+    XCTAssertEqual(status, 200)
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".codefoliolibrary")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try download.write(to: file)
+    XCTAssertEqual(try LibraryBackup.read(from: file).entries, [operation.document])
+    _ = try source.accept(Outbox(operation: UUID().uuidString.lowercased(), base: 0, document: Entry(title: "旧版新写入")))
+    _ = try await http("PUT", legacy, Ledger.encode(source))
+    do {
+      _ = try await client.exchange([], library: source.library)
+      XCTFail("A diverged legacy file must stop sync")
+    } catch WebDAVError.legacyChanged {}
+    let (unchanged, _) = try await http("GET", package)
+    XCTAssertEqual(unchanged, download)
+    _ = try await http("DELETE", dir)
+  }
+}

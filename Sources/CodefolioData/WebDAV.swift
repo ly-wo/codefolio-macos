@@ -36,7 +36,7 @@ public struct WebDAVSettings: Codable, Equatable {
 
 enum WebDAVError: LocalizedError, Equatable {
   case invalidEndpoint, credentials, missingLibrary, invalidLibrary, missingETag, busy
-  case createDirectoryFailed(Int)
+  case createDirectoryFailed(Int), legacyChanged
   var errorDescription: String? {
     switch self {
     case .invalidEndpoint: "请输入有效的 HTTP 或 HTTPS WebDAV 目录地址。"
@@ -45,6 +45,7 @@ enum WebDAVError: LocalizedError, Equatable {
     case .invalidLibrary: "WebDAV 目录中已有无法读取的 Codefolio 资料库文件。"
     case .missingETag: "服务器未提供可用于安全同步的强 ETag。"
     case .busy: "WebDAV 上有其他设备正在写入。稍后将重试。"
+    case .legacyChanged: "旧版客户端已在同一目录写入另一份同步数据。请暂停旧版同步，保留两份文件，核对并合并差异后再继续。"
     case .createDirectoryFailed(let status): "无法创建 WebDAV 的 Codefolio 目录（HTTP \(status)）。请检查目录权限。"
     }
   }
@@ -56,13 +57,18 @@ struct WebDAVSnapshot: Codable {
   var revision = 0
   var entries: [String: Entry] = [:]
   var lastOperations: [String: String] = [:]
+  var legacyETag: String?
 
   func validate(bound: String?) throws {
     guard format == "codefolio-webdav-1", UUID(uuidString: library) != nil,
           revision >= 0, revision < Int.max else { throw WebDAVError.invalidLibrary }
     if let bound, bound != library { throw LibraryError.wrongLibrary }
+    guard legacyETag.map(WebDAVClient.isStrongTag) ?? true,
+          lastOperations.allSatisfy({ entries[$0.key] != nil && !$0.value.isEmpty }) else { throw WebDAVError.invalidLibrary }
     guard entries.allSatisfy({ key, entry in
-      guard key == entry.id, UUID(uuidString: key) != nil, let version = entry.version else { return false }
+      guard key == entry.id, UUID(uuidString: key)?.uuidString.lowercased() == key,
+            entry.fragments.allSatisfy({ UUID(uuidString: $0.id)?.uuidString.lowercased() == $0.id }),
+            let version = entry.version else { return false }
       return version > 0 && version <= revision
     }) else { throw WebDAVError.invalidLibrary }
   }
@@ -91,9 +97,10 @@ struct WebDAVSnapshot: Codable {
 }
 
 struct WebDAVClient {
-  private static let maximumBytes = 100 * 1024 * 1024
+  private static let maximumLegacyBytes = 100 * 1024 * 1024
   private let directory: URL
   private let url: URL
+  private let legacyURL: URL
   private let authorization: String
   private let session: URLSession
 
@@ -101,7 +108,8 @@ struct WebDAVClient {
     directory = try settings.directoryURL()
     guard !settings.username.isEmpty, !password.isEmpty, !settings.username.contains(":"),
           settings.username.rangeOfCharacter(from: .controlCharacters) == nil else { throw WebDAVError.credentials }
-    url = directory.appendingPathComponent("codefolio-library-v1.json")
+    url = directory.appendingPathComponent("codefolio-library.codefoliolibrary")
+    legacyURL = directory.appendingPathComponent("codefolio-library-v1.json")
     authorization = "Basic " + Data("\(settings.username):\(password)".utf8).base64EncodedString()
     let configuration = URLSessionConfiguration.ephemeral
     configuration.timeoutIntervalForRequest = 25
@@ -115,37 +123,64 @@ struct WebDAVClient {
     return request
   }
 
-  private func load(retryFreshTag: Bool = true) async throws -> (snapshot: WebDAVSnapshot, tag: String)? {
-    let (file, response) = try await session.download(for: request(at: url))
-    defer { try? FileManager.default.removeItem(at: file) }
-    guard let response = response as? HTTPURLResponse else { throw LibraryError.invalidReply }
-    if response.statusCode == 404 { return nil }
+  fileprivate static func isStrongTag(_ tag: String) -> Bool {
+    tag.first == "\"" && tag.last == "\"" && tag.count > 2 &&
+      tag.dropFirst().dropLast().utf8.allSatisfy { $0 == 0x21 || ($0 >= 0x23 && $0 != 0x7f) }
+  }
+
+  private func download<T>(at address: URL, limit: Int, decode: (URL) throws -> T) async throws -> (T, String)? {
+    for attempt in 0..<2 {
+      let (file, response) = try await session.download(for: request(at: address))
+      defer { try? FileManager.default.removeItem(at: file) }
+      guard let response = response as? HTTPURLResponse else { throw LibraryError.invalidReply }
+      if response.statusCode == 404 { return nil }
+      guard response.statusCode == 200 else { throw LibraryError.http(response.statusCode) }
+      let tag = response.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespaces) ?? ""
+      if attempt == 0, tag.hasPrefix("W/") {
+        try await Task.sleep(for: .milliseconds(1_250))
+        continue
+      }
+      guard Self.isStrongTag(tag) else { throw WebDAVError.missingETag }
+      guard try file.resourceValues(forKeys: [.fileSizeKey]).fileSize.map({ $0 <= limit }) == true else {
+        throw LibraryError.oversized
+      }
+      return try (decode(file), tag)
+    }
+    throw WebDAVError.missingETag
+  }
+
+  private func checkLegacyFile(expected tag: String?) async throws {
+    var req = request(at: legacyURL)
+    if let tag { req.setValue(tag, forHTTPHeaderField: "If-None-Match") }
+    req.httpMethod = "HEAD"
+    let (_, head) = try await session.data(for: req)
+    guard var response = head as? HTTPURLResponse else { throw LibraryError.invalidReply }
+    if [405, 501].contains(response.statusCode) {
+      req.httpMethod = "GET"
+      let (temporaryFile, get) = try await session.download(for: req)
+      defer { try? FileManager.default.removeItem(at: temporaryFile) }
+      guard let http = get as? HTTPURLResponse else { throw LibraryError.invalidReply }
+      response = http
+    }
+    if response.statusCode == 404 || (response.statusCode == 304 && tag != nil) { return }
     guard response.statusCode == 200 else { throw LibraryError.http(response.statusCode) }
-    let receivedTag = response.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespaces)
-    if retryFreshTag, receivedTag?.hasPrefix("W/") == true {
-      // Some servers emit a weak tag for one second after writing a file.
-      try await Task.sleep(for: .milliseconds(1_250))
-      return try await load(retryFreshTag: false)
+    guard let tag, response.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespaces) == tag else {
+      throw WebDAVError.legacyChanged
     }
-    guard let etag = receivedTag,
-          etag.first == "\"", etag.last == "\"", etag.count > 2,
-          !etag.dropFirst().dropLast().contains("\"") else { throw WebDAVError.missingETag }
-    let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-    guard size <= Self.maximumBytes else { throw LibraryError.oversized }
-    guard let snapshot = try? JSONDecoder().decode(WebDAVSnapshot.self, from: Data(contentsOf: file)) else {
-      throw WebDAVError.invalidLibrary
-    }
-    return (snapshot, etag)
   }
 
   private func put(_ snapshot: WebDAVSnapshot, ifMatch tag: String?) async throws -> Bool {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try LibraryBackup.writeWebDAV(snapshot, to: file)
+    guard try file.resourceValues(forKeys: [.fileSizeKey]).fileSize.map({ $0 <= LibraryBackup.maximumArchiveBytes }) == true else {
+      throw LibraryError.oversized
+    }
     var request = request(at: url)
     request.httpMethod = "PUT"
-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue("application/zip", forHTTPHeaderField: "Content-Type")
     request.setValue(tag ?? "*", forHTTPHeaderField: tag == nil ? "If-None-Match" : "If-Match")
-    let payload = try Ledger.encode(snapshot)
-    guard payload.count <= Self.maximumBytes else { throw LibraryError.oversized }
-    let (_, response) = try await session.upload(for: request, from: payload)
+    let (_, response) = try await session.upload(for: request, fromFile: file)
     guard let response = response as? HTTPURLResponse else { throw LibraryError.invalidReply }
     if response.statusCode == 412 { return false }
     guard [200, 201, 204].contains(response.statusCode) else { throw LibraryError.http(response.statusCode) }
@@ -163,16 +198,33 @@ struct WebDAVClient {
     }
   }
 
-  func connect(bound: String?, createDirectory: Bool = false) async throws -> String {
+  private func load(bound: String?, minimumRevision: Int, createDirectory: Bool = false) async throws -> (snapshot: WebDAVSnapshot, tag: String) {
     var mayCreateDirectory = createDirectory
     for _ in 0..<4 {
-      if let (found, _) = try await load() {
-        try found.validate(bound: bound)
-        return found.library
+      if let (package, tag) = try await download(at: url, limit: LibraryBackup.maximumArchiveBytes, decode: LibraryBackup.readForWebDAV) {
+        let snapshot = package.snapshot
+        try snapshot.validate(bound: bound)
+        guard snapshot.revision >= minimumRevision else { throw LibraryError.invalidReply }
+        try await checkLegacyFile(expected: snapshot.legacyETag)
+        if !package.needsInitialization { return (snapshot, tag) }
+        // A portable backup placed in an unbound directory becomes a sync library exactly once.
+        guard bound == nil else { throw LibraryError.wrongLibrary }
+        _ = try await put(snapshot, ifMatch: tag)
+        continue
       }
-      guard bound == nil else { throw WebDAVError.missingLibrary }
+      var candidate = WebDAVSnapshot()
+      if let (legacy, tag) = try await download(at: legacyURL, limit: Self.maximumLegacyBytes, decode: { file in
+        try JSONDecoder().decode(WebDAVSnapshot.self, from: Data(contentsOf: file))
+      }) {
+        candidate = legacy
+        candidate.legacyETag = tag
+        try candidate.validate(bound: bound)
+        guard candidate.revision >= minimumRevision else { throw LibraryError.invalidReply }
+      } else if bound != nil {
+        throw WebDAVError.missingLibrary
+      }
       do {
-        _ = try await put(WebDAVSnapshot(), ifMatch: nil)
+        _ = try await put(candidate, ifMatch: nil)
       } catch LibraryError.http(let status) where mayCreateDirectory && [404, 409].contains(status) {
         try await makeCollection()
         mayCreateDirectory = false
@@ -181,14 +233,16 @@ struct WebDAVClient {
     throw WebDAVError.busy
   }
 
+  func connect(bound: String?, minimumRevision: Int = 0, createDirectory: Bool = false) async throws -> String {
+    try await load(bound: bound, minimumRevision: minimumRevision, createDirectory: createDirectory).snapshot.library
+  }
+
   func exchange(_ operations: [Outbox], library: String,
                 minimumRevision: Int = 0) async throws -> (WebDAVSnapshot, [Acknowledgement]) {
     for _ in 0..<4 {
-      guard let loaded = try await load() else { throw WebDAVError.missingLibrary }
+      let loaded = try await load(bound: library, minimumRevision: minimumRevision)
       var snapshot = loaded.snapshot
-      try snapshot.validate(bound: library)
       let revision = snapshot.revision
-      guard revision >= minimumRevision else { throw LibraryError.invalidReply }
       var replies: [Acknowledgement] = []
       for operation in operations { replies.append(try snapshot.accept(operation)) }
       if snapshot.revision == revision { return (snapshot, replies) }

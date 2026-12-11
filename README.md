@@ -36,4 +36,6 @@ Codefolio 是一款 Mac 菜单栏代码片段管理器。把常用命令、配�
 
 在「设置 → 同步」连接 WebDAV 或独立的 Codefolio 服务。在「设置 → 高级」可备份含原始附件的整库，也可从 SnippetsLab 2.6 备份迁移。填写 WebDAV 根地址时，应用使用 `Codefolio/` 子目录。填写已有目录时，直接使用该路径。
 
+当前 `main` 将 WebDAV 资料库保存为 `codefolio-library.codefoliolibrary`，下载后即可通过「导入资料库备份…」合并片段和附件。若同一目录还有设备使用旧 JSON，请先暂停所有设备同步，全部升级到支持归档格式的版本后再开启同步。[旧目录迁移与恢复](docs/guide.md#资料库与同步)
+
 [启动器、Agent 与插件开发](plugins/README.md) · [资料库、更新源与源码构建](docs/guide.md)
