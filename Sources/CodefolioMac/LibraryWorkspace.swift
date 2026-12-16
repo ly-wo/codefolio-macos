@@ -85,6 +85,7 @@ struct LibraryWorkspace: View {
   @State private var dropTag: String?
   @State private var scope: Destination? = .all
   @State private var selection = Set<String>()
+  @State private var heldResults: [Entry]?
   @State private var focusedEntryID: String?
   @State private var selectedFragmentID: String?
   @State private var pendingContent: [String: [String: PendingFragmentContent]] = [:]
@@ -833,8 +834,9 @@ struct LibraryWorkspace: View {
 
   private func resultList(_ entries: [Entry], catalog: TagCatalog, searching: Bool) -> some View {
     let reveal = revealNewSnippetID.flatMap { id in entries.contains { $0.id == id } ? id : nil }
+    let revision = model.listing
     return ScrollViewReader { proxy in
-      List(entries, selection: $selection) { entry in
+      List(heldResults ?? entries, selection: $selection) { entry in
         let selectionRole: ThemeRole = windowActivity == .inactive ? .listInactive : .selected
         let rowSelection = selection.contains(entry.id) ? palette.interface.colors[selectionRole.rawValue] : nil
         resultRow(entry, catalog: catalog)
@@ -853,6 +855,25 @@ struct LibraryWorkspace: View {
       }
       .listStyle(.plain)
       .scrollContentBackground(.hidden)
+      .background {
+        ResultListPress(rowCount: entries.count) { index in
+          guard let index else {
+            if heldResults != nil { heldResults = nil }
+            return
+          }
+          let id = entries[index].id
+          // Resigning the editor can save and re-sort the list. Keep the clicked
+          // row under the pointer until AppKit finishes handling this click.
+          if revision !== model.listing { heldResults = entries }
+          // A drag starting on a selected row must preserve the whole selection.
+          guard !selection.contains(id) else { return }
+          selection = [id]
+          focusedEntryID = id
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+      }
+      .onChange(of: windowActivity) { if windowActivity == .inactive { heldResults = nil } }
       .contextMenu(forSelectionType: String.self) { ids in
         snippetMenu(entries.filter { ids.contains($0.id) }, searching: searching)
       }
@@ -1021,15 +1042,7 @@ struct LibraryWorkspace: View {
     let category: String? = showListCategory ? (listCategory == .folder
       ? entry.folder.flatMap { model.ledger.entries[$0]?.title } ?? "未分类"
       : entry.fragments.first?.language ?? "Plain text") : nil
-    let snippets = entry.fragments
-    let note = snippets.first { !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.note
-    let body = snippets.first { !$0.content.isEmpty }?.content
-    let preview = switch listPreview {
-    case .note: note
-    case .code: body
-    case .both: [note, body].compactMap { $0 }.joined(separator: " · ")
-    }
-    let row = LibraryResultRow(entry: entry, tags: tags, category: category, preview: showListPreview ? preview : nil,
+    let row = LibraryResultRow(entry: entry, tags: tags, category: category, preview: resultPreview(entry.fragments),
                                editTags: entry.deleted ? nil : { openListTagEditor(entry, targets: [entry.id]) },
                                compact: compactList, locked: lockedSnippets.contains(entry.id))
     if entry.deleted { row }
@@ -1044,6 +1057,16 @@ struct LibraryWorkspace: View {
         return provider
       }
     }
+  }
+
+  private func resultPreview(_ fragments: [Fragment]) -> String? {
+    guard showListPreview, !compactList else { return nil }
+    // Only two lines are visible. Avoid splitting an entire document on each selection change.
+    let note = listPreview == .code ? nil : fragments.first { fragment in
+      fragment.note.contains { !$0.isWhitespace }
+    }?.note
+    let body = listPreview == .note ? nil : fragments.first { !$0.content.isEmpty }?.content
+    return [note, body].compactMap { $0?.drop(while: \.isWhitespace).prefix(512) }.joined(separator: " · ")
   }
 
   private func tagTargets(for entry: Entry) -> Set<String> {
@@ -1353,6 +1376,53 @@ final class WorkspaceNavigation: ObservableObject {
   @Published var tagID: String?
   @Published var settingsPage = "general"
   @Published var openBackupURL: URL?
+}
+
+// SwiftUI's multi-select List can defer its binding update until mouse-up.
+// Observe plain presses without consuming the event or competing with native drag selection.
+private struct ResultListPress: NSViewRepresentable {
+  let rowCount: Int
+  let select: (Int?) -> Void
+
+  func makeNSView(context: Context) -> PressView { PressView() }
+
+  func updateNSView(_ view: PressView, context: Context) {
+    view.list = self
+  }
+
+  final class PressView: NSView {
+    var list: ResultListPress?
+    private var monitor: Any?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let monitor { NSEvent.removeMonitor(monitor) }
+      monitor = nil
+      guard window != nil else { return }
+      let events: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .leftMouseDragged]
+      monitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+        if let self, event.window === self.window {
+          self.list?.select(event.type == .leftMouseDown ? self.pressedRow(event) : nil)
+        }
+        return event
+      }
+    }
+
+    private func pressedRow(_ event: NSEvent) -> Int? {
+      guard let list, let window, window.attachedSheet == nil,
+            event.clickCount == 1,
+            event.modifierFlags.isDisjoint(with: [.command, .shift, .control, .option]) else { return nil }
+      let point = event.locationInWindow
+      guard visibleRect.contains(convert(point, from: nil)),
+            let root = window.contentView,
+            let hit = root.hitTest(root.superview?.convert(point, from: nil) ?? point),
+            let table = hit.enclosingScrollView?.documentView as? NSTableView,
+            hit.isDescendant(of: table), table.numberOfRows == list.rowCount else { return nil }
+      let row = table.row(at: table.convert(point, from: nil))
+      guard (0..<list.rowCount).contains(row), window.makeFirstResponder(table) else { return nil }
+      return row
+    }
+  }
 }
 
 struct LibraryResultRow: View {
