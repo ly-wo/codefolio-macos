@@ -10,7 +10,7 @@ package enum LanguageDetection: String, CaseIterable, Identifiable {
     return [folder, fallback].compactMap { $0 }.first { available.contains($0) } ?? "Plain text"
   }
 
-  private static func detect(_ source: String) -> String? {
+  package static func detect(_ source: String) -> String? {
     let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return nil }
     if text.hasPrefix("#!"), let first = text.split(separator: "\n").first {

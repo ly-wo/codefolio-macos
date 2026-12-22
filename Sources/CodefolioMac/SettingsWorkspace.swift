@@ -32,8 +32,8 @@ struct SettingsWorkspace: View {
           pageContent
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
-            .padding(.top, activePage == .general ? 19 : 16)
-            .padding(.bottom, activePage == .general ? 18 : 16)
+            .padding(.top, activePage == .languages ? 24 : (activePage == .general ? 19 : 16))
+            .padding(.bottom, activePage == .languages ? 22 : (activePage == .general ? 18 : 16))
         }
         .id(activePage)
       }
@@ -105,7 +105,7 @@ private enum SettingsPage: String, CaseIterable {
     case .assistant: "creditcard"
     case .theme: "paintbrush"
     case .markdown: "m.square"
-    case .languages: "curlybraces"
+    case .languages: "ellipsis.curlybraces"
     case .integrations: "puzzlepiece.extension"
     case .advanced: "gearshape.2"
     }

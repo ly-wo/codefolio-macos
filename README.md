@@ -28,6 +28,14 @@ Codefolio 是一款 Mac 菜单栏代码片段管理器。把常用命令、配�
 
 助手默认用 ⌥ Return 在主窗口打开选中的片段。可在「设置 → 助手」改键，也可更换菜单栏图标。
 
+## 片段助手（开发版）
+
+选中一段代码，点编辑器工具栏的星光图标，就能解释或改写。发送前可核对目标地址和正文。先看逐行差异，再复制结果或存为新标签页，原文、备注和附件会留在原处。
+
+<img src="docs/images/assistant-review.png" width="630" alt="对选中的一行 Swift 代码预览改写差异，可复制结果或存为新标签页。">
+
+默认关闭。可选本机或远端 Ollama、Ollama Cloud、ChatGPT 订阅、OpenAI API 和自定义接口。[配置连接与权限](docs/guide.md#片段助手)
+
 ## 试用示例资料库
 
 [下载工程手册示例](examples/starter-library.codefoliolibrary?raw=1)，在资料库菜单选「导入资料库备份…」，预览后合并。示例含 7 条片段。打开「版本发布清单」，在「发布步骤」查看清单，切到「常用命令」即可查看 Git 命令及随附的 `CHANGELOG.md`。

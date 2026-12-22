@@ -13,6 +13,8 @@ struct FragmentContentPane: View {
   var pending: PendingFragmentContent?
   var liveChange: ((String) -> Void)?
   var save: ((String, String) -> Bool)?
+  var assistant: AssistantEditor?
+  var startAssistant: ((AssistantPrompt.Action) -> Void)?
   @Environment(\.colorScheme) private var scheme
   @Environment(\.editorTheme) private var theme
   @AppStorage("editorLineNumbers") private var lineNumbers = true
@@ -80,7 +82,8 @@ struct FragmentContentPane: View {
           workingText = nil
           return true
         }
-      }
+      },
+      assistant: assistant, fragmentID: fragment.id, startAssistant: startAssistant
     )
   }
 

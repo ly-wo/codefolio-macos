@@ -301,13 +301,22 @@ struct LibraryWorkspace: View {
     Group {
         if let entry = selected, entry.kind == "snippet" {
           SnippetReader(
-            entry: entry,
+            model: model, entry: entry,
             folderName: entry.folder.flatMap { model.ledger.entries[$0]?.title },
             conflictOriginal: entry.conflictOf.flatMap { model.ledger.entries[$0] },
             tagCatalog: catalog,
             locked: lockedSnippets.contains(entry.id),
             detached: snippetID != nil,
             selectedFragment: $selectedFragmentID,
+            changeLanguage: { fragmentID, name in
+              guard !lockedSnippets.contains(entry.id), let current = model.ledger.entries[entry.id],
+                    !current.deleted, current.fragments.contains(where: { $0.id == fragmentID }) else { return }
+              setLanguage(name, for: [entry.id], fragmentID: fragmentID)
+            },
+            showLanguages: {
+              navigation.settingsPage = "languages"
+              openSettings()
+            },
             editTags: { change in model.updateTags(in: [entry.id], change: change.apply) },
             showTag: showTag,
             rename: { name in
