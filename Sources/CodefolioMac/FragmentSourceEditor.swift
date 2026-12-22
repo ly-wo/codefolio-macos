@@ -1,4 +1,5 @@
 import AppKit
+import CodefolioData
 import SwiftUI
 
 struct EditorPreferences: Equatable {
@@ -37,6 +38,9 @@ struct FragmentSourceEditor: NSViewRepresentable {
   let save: ((String, String) -> Bool)?
   var accessibilityTitle = "子片段内容"
   var liveBinding = false
+  var assistant: AssistantEditor?
+  var fragmentID: String?
+  var startAssistant: ((AssistantPrompt.Action) -> Void)?
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -113,6 +117,9 @@ struct FragmentSourceEditor: NSViewRepresentable {
     text.isEditable = save != nil
     text.mode = mode
     text.setMode = setMode
+    assistant?.text = text
+    assistant?.fragmentID = fragmentID
+    text.startAssistant = startAssistant
     let theme = preferences.theme
     let base = NSColor(Color(themeRGB: theme.text))
     let interface = theme.overrides
@@ -233,6 +240,7 @@ struct FragmentSourceEditor: NSViewRepresentable {
     guard let text = scroll.documentView as? FragmentTextView else { return }
     text.delegate = nil
     text.onEndEditing = nil
+    text.startAssistant = nil
     let content = text.string
     if content != coordinator.original {
       // A keyboard shortcut can replace the view before AppKit delivers focus loss.
@@ -358,6 +366,7 @@ private final class FragmentTextView: NSTextView {
   var mode = ReaderMode.source
   var setMode: ((ReaderMode) -> Void)?
   var onEndEditing: (() -> Void)?
+  var startAssistant: ((AssistantPrompt.Action) -> Void)?
   var activeLineColor = NSColor.clear
   var detectLinks = false
   var links: [NSTextCheckingResult] = []
@@ -506,8 +515,22 @@ private final class FragmentTextView: NSTextView {
     item.submenu = submenu
     if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
     menu.insertItem(item, at: 0)
+    if startAssistant != nil {
+      let actions = NSMenu()
+      for (index, name) in ["改写…", "解释代码…"].enumerated() {
+        let command = NSMenuItem(title: name, action: #selector(assist(_:)), keyEquivalent: "")
+        command.tag = index
+        command.target = self
+        actions.addItem(command)
+      }
+      let parent = NSMenuItem(title: "片段助手", action: nil, keyEquivalent: "")
+      parent.submenu = actions
+      menu.insertItem(parent, at: 0)
+    }
     return menu
   }
+
+  @objc private func assist(_ item: NSMenuItem) { startAssistant?(item.tag == 0 ? .rewrite : .explain) }
 
   @objc private func selectPreview(_ item: NSMenuItem) { setMode?(ReaderMode.allCases[item.tag]) }
 }

@@ -13,6 +13,10 @@ struct CodefolioMac: App {
   @NSApplicationDelegateAdaptor(DesktopShortcut.self) private var shortcut
   private var updates: ApplicationUpdates { shortcut.updates }
 
+  init() {
+    LanguageCatalog.migratePreferences(.standard)
+  }
+
   var body: some Scene {
     WindowGroup("Codefolio", id: "library") {
       LibraryWorkspace(model: model, navigation: navigation, commandRouter: commandRouter, openQuick: shortcut.togglePanel)

@@ -3,6 +3,8 @@ import CodefolioData
 import SwiftUI
 
 struct SnippetReader: View {
+  @ObservedObject var model: LibraryModel
+  @StateObject private var assistant = AssistantEditor()
   let entry: Entry
   let folderName: String?
   let conflictOriginal: Entry?
@@ -10,6 +12,8 @@ struct SnippetReader: View {
   let locked: Bool
   var detached = false
   @Binding var selectedFragment: String?
+  let changeLanguage: (String, String) -> Void
+  let showLanguages: () -> Void
   let editTags: (TagEdit) -> Bool
   let showTag: (String) -> Void
   let rename: (String) -> Void
@@ -64,17 +68,52 @@ struct SnippetReader: View {
           if canEdit || !fragment.note.isEmpty || !fragment.attachments.isEmpty {
             Divider()
           }
-          FragmentContentPane(fragment: fragment, mode: mode(for: fragment),
-                              pending: canEdit ? pendingContent[fragment.id] : nil,
-                              save: canEdit ? { original, text in updateContent(fragment.id, original, text) } : nil)
-            .id(fragment.id)
+          if let warning = assistant.warning {
+            HStack {
+              Text(warning).font(.caption)
+              Spacer()
+              Button("关闭") { assistant.warning = nil }
+            }.controlSize(.small).padding(8).background(palette.panel)
+          } else if let undo = assistant.undo, undo.inserted.id == fragment.id {
+            HStack {
+              Label("已新增「" + fragment.label + "」", systemImage: "checkmark").lineLimit(1)
+              Spacer()
+              Button("撤销") {
+                if let original = assistant.revert(model: model, currentID: fragment.id, locked: !canEdit) {
+                  selectedFragment = original
+                }
+              }.disabled(!canEdit)
+              Button { assistant.undo = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+            }.controlSize(.small).padding(8).background(palette.selection)
+          }
+          ZStack {
+            FragmentContentPane(fragment: fragment, mode: mode(for: fragment),
+                                pending: canEdit ? pendingContent[fragment.id] : nil,
+                                save: canEdit ? { original, text in updateContent(fragment.id, original, text) } : nil,
+                                assistant: assistant, startAssistant: canEdit ? startAssistant : nil)
+              .id(fragment.id)
+              .opacity(assistant.target == nil ? 1 : 0)
+              .allowsHitTesting(assistant.target == nil)
+              .accessibilityHidden(assistant.target != nil)
+            if let target = assistant.target {
+              AssistantPanel(model: model, editor: assistant, target: target,
+                             selectedFragment: $selectedFragment, palette: palette).id(target.id)
+            }
+          }
           Divider()
           HStack {
-            Text(fragment.language)
+            FragmentLanguageButton(fragment: fragment, select: { language in
+              guard language != fragment.language else { return }
+              modes[fragment.id] = nil
+              changeLanguage(fragment.id, language)
+            }, showLanguages: showLanguages)
+              .disabled(!canEdit)
+              .id(fragment.id)
             Spacer()
             Text("\(fragment.content.components(separatedBy: "\n").count) 行 · \(fragment.content.count) 字符")
           }
-          .font(.caption2.monospacedDigit()).foregroundStyle(palette.muted).padding(8)
+          .font(.caption2.monospacedDigit()).foregroundStyle(palette.muted)
+          .padding(.leading, 3).padding(.trailing, 8).frame(height: 29)
         } else {
           ContentUnavailableView("暂无内容", systemImage: "doc.text")
         }
@@ -82,7 +121,9 @@ struct SnippetReader: View {
     }
     .background(palette.canvas.opacity(!reduceTransparency && palette.interface.option(.wallpaper, fallback: false) ? 0.88 : 1))
     .tint(palette.accent)
-    .onChange(of: fragment?.id) { copied = false }
+    .onChange(of: fragment?.id) { copied = false; assistant.target = nil; assistant.warning = nil }
+    .onChange(of: model.librarySession) { assistant.target = nil; assistant.undo = nil }
+    .onChange(of: locked) { assistant.target = nil }
     .confirmationDialog("移至回收站？", isPresented: $confirmTrash) {
       Button("移至回收站", role: .destructive) {
         var draft = entry; draft.deleted = true
@@ -208,6 +249,11 @@ struct SnippetReader: View {
     return update(draft)
   }
 
+  private func startAssistant(_ action: AssistantPrompt.Action) {
+    guard let fragment else { return }
+    assistant.start(model: model, entryID: entry.id, fragmentID: fragment.id, action: action, locked: locked)
+  }
+
   private var actions: some View {
     HStack(spacing: 5) {
       if let fragment {
@@ -218,6 +264,11 @@ struct SnippetReader: View {
         }
         .accessibilityValue(copied ? "已复制" : "")
         FragmentPreviewButton(mode: mode(for: fragment), palette: palette)
+        if !entry.deleted && !locked {
+          readerButton("片段助手", symbol: "sparkles") {
+            if assistant.target != nil { assistant.target = nil } else { startAssistant(.rewrite) }
+          }
+        }
       }
       SnippetShareButton(entry: entry, tint: palette.accent)
         .frame(width: 20, height: 19)

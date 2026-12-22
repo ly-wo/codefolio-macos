@@ -9,6 +9,7 @@ struct IntegrationPreferences: View {
   @State private var connected = false
   @State private var showLogin = false
   @State private var showGists = false
+  @State private var showModels = false
   @State private var showPlugins = false
   @State private var showCLI = false
   @State private var token = ""
@@ -23,6 +24,9 @@ struct IntegrationPreferences: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 11) {
+      row("片段助手", icon: "sparkles", detail: "配置 Ollama、ChatGPT 订阅、API 密钥与自定义接口。") {
+        Button("模型与权限…") { showModels = true }
+      }.background(palette.panel, in: RoundedRectangle(cornerRadius: 8))
       row("Codefolio 插件", icon: "puzzlepiece.extension", detail: "管理 Agent 接入与本机安装的扩展。") {
         Button("管理插件…") { showPlugins = true }
       }.background(palette.panel, in: RoundedRectangle(cornerRadius: 8))
@@ -60,6 +64,7 @@ struct IntegrationPreferences: View {
       }.background(palette.panel, in: RoundedRectangle(cornerRadius: 8))
     }
     .onAppear { connected = Vault.get(GistClient.credentialService) != nil }
+    .sheet(isPresented: $showModels) { ModelConnectionsView(model: model) }
     .sheet(isPresented: $showLogin) { account }
     .sheet(isPresented: $showGists) {
       gistBrowser

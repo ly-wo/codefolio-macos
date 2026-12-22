@@ -127,6 +127,16 @@ public final class LibraryModel: ObservableObject {
   @Published public private(set) var syncError: String?
   @Published public private(set) var libraryURL: URL
   public let defaultLibraryURL: URL
+  // Local-only permission. Never encoded into Ledger, backups, or sync payloads.
+  @Published package private(set) var assistantScope = AssistantScope()
+  @Published package private(set) var librarySession = UUID()
+  private var scopeKey: String { service + ".assistant." + libraryURL.standardizedFileURL.path }
+
+  package func authorizeAssistant(_ scope: AssistantScope) {
+    assistantScope = scope
+    if let data = try? JSONEncoder().encode(scope) { UserDefaults.standard.set(data, forKey: scopeKey) }
+  }
+
   private let locationKey: String?
   private let service: String
   private var readable = true
@@ -184,6 +194,9 @@ public final class LibraryModel: ObservableObject {
   private func remember(_ url: URL) {
     if let locationKey { UserDefaults.standard.set(url.path, forKey: locationKey) }
     libraryURL = url
+    librarySession = UUID()
+    assistantScope = UserDefaults.standard.data(forKey: scopeKey)
+      .flatMap { try? JSONDecoder().decode(AssistantScope.self, from: $0) } ?? AssistantScope()
   }
 
   public func openLibrary(at url: URL) throws {
@@ -328,6 +341,8 @@ public final class LibraryModel: ObservableObject {
   public func restoreBackup(_ backup: LibraryBackup) throws -> Int {
     var count = 0
     try commit { count = try $0.restoreBackup(backup) }
+    librarySession = UUID()
+    authorizeAssistant(AssistantScope())
     Task { await sync() }
     return count
   }
