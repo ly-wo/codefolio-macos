@@ -12,6 +12,7 @@ struct SnippetReader: View {
   let locked: Bool
   var detached = false
   @Binding var selectedFragment: String?
+  var openFragmentWindow: ((String) -> Void)? = nil
   let changeLanguage: (String, String) -> Void
   let showLanguages: () -> Void
   let editTags: (TagEdit) -> Bool
@@ -26,6 +27,7 @@ struct SnippetReader: View {
   let togglePin: () -> Void
   @Environment(\.colorScheme) private var scheme
   @Environment(\.editorTheme) private var theme
+  @Environment(\.workspaceThemeOverrides) private var rawThemeOverrides
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @AppStorage("markdownDefaultPreview") private var markdownDefaultPreview = ReaderMode.source.rawValue
   @AppStorage("markdownRememberMode") private var rememberMode = false
@@ -49,13 +51,19 @@ struct SnippetReader: View {
   var body: some View {
     GeometryReader { geometry in
       VStack(spacing: 0) {
-        heading(compact: geometry.size.width < 330)
-        palette.color(.subsectionDivider, fallback: palette.line).frame(height: 1)
+        heading(compact: geometry.size.width < (detached ? 430 : 330))
+          // Tab and editor backgrounds can extend into the unified title bar.
+          .background(detached ? palette.canvas : .clear, ignoresSafeAreaEdges: [])
+          .zIndex(detached ? 1 : 0)
+        if !detached {
+          palette.color(.subsectionDivider, fallback: palette.line).frame(height: 1)
+        }
         FragmentTabs(fragments: entry.fragments, selection: $selectedFragment, renaming: $renamingFragment,
-                     change: entry.deleted || locked ? nil : updateFragments)
+                     change: entry.deleted || locked ? nil : updateFragments, openWindow: openFragmentWindow)
         if let fragment {
           let canEdit = !entry.deleted && !locked
-          if !fragment.note.isEmpty || (canEdit && (showEmptyNote || editingNoteID == fragment.id)) {
+          let noteVisible = !fragment.note.isEmpty || (canEdit && ((showEmptyNote && !detached) || editingNoteID == fragment.id))
+          if noteVisible {
             FragmentNoteRow(note: fragment.note, save: canEdit ? { original, text in
               updateNote(fragment.id, original, text)
             } : nil, startEditing: editingNoteID == fragment.id, finished: { editingNoteID = nil })
@@ -65,7 +73,7 @@ struct SnippetReader: View {
             try editAttachment(fragment.id, target, change)
           } : nil)
           .id(fragment.id)
-          if canEdit || !fragment.note.isEmpty || !fragment.attachments.isEmpty {
+          if noteVisible || !fragment.attachments.isEmpty {
             Divider()
           }
           if let warning = assistant.warning {
@@ -74,9 +82,9 @@ struct SnippetReader: View {
               Spacer()
               Button("关闭") { assistant.warning = nil }
             }.controlSize(.small).padding(8).background(palette.panel)
-          } else if let undo = assistant.undo, undo.inserted.id == fragment.id {
+          } else if let undo = assistant.undo, undo.entry.id == entry.id, undo.applied.id == fragment.id {
             HStack {
-              Label("已新增「" + fragment.label + "」", systemImage: "checkmark").lineLimit(1)
+              Label(undo.replaced ? "已替换正文" : "已新增「" + fragment.label + "」", systemImage: "checkmark").lineLimit(1)
               Spacer()
               Button("撤销") {
                 if let original = assistant.revert(model: model, currentID: fragment.id, locked: !canEdit) {
@@ -168,7 +176,8 @@ struct SnippetReader: View {
         }
         if !compact { actions }
       }
-      .padding(.horizontal, 14)
+      .padding(.leading, detached ? 94 : 14)
+      .padding(.trailing, 14)
       .frame(height: libraryHeaderHeight)
       .background(palette.color(detached ? .detachedToolbar : .toolbar, fallback: .clear))
       palette.color(.toolbarDivider, fallback: palette.line).frame(height: 1)
@@ -176,25 +185,30 @@ struct SnippetReader: View {
         actions
           .padding(.horizontal, 14)
           .padding(.top, 7)
+          .padding(.bottom, detached ? 7 : 0)
       }
-      HStack(spacing: 8) {
-        Label(folderName ?? "资料库", systemImage: "folder").lineLimit(1)
-        if locked { Image(systemName: "lock.fill").help("已锁定编辑").accessibilityLabel("已锁定编辑") }
-        if let fragment {
-          Text(fragment.language)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(palette.selection, in: RoundedRectangle(cornerRadius: 4))
-            .lineLimit(1)
+      if !detached {
+        HStack(spacing: 8) {
+          Label(folderName ?? "资料库", systemImage: "folder").lineLimit(1)
+          if locked { Image(systemName: "lock.fill").help("已锁定编辑").accessibilityLabel("已锁定编辑") }
+          if let fragment {
+            let selectedRGB = rawThemeOverrides.colors[ThemeRole.selected.rawValue]
+            Text(fragment.language)
+              .font(.caption.weight(.medium))
+              .foregroundStyle(selectedRGB.map { Color.contrastingText(on: $0) } ?? palette.muted)
+              .padding(.horizontal, 5).padding(.vertical, 2)
+              .background(palette.selection, in: RoundedRectangle(cornerRadius: 4))
+              .lineLimit(1)
+          }
+          Text("\(entry.fragments.count) 个子片段")
+          if let date = entry.localDate { Text(date, format: .dateTime.month().day()) }
         }
-        Text("\(entry.fragments.count) 个子片段")
-        if let date = entry.localDate { Text(date, format: .dateTime.month().day()) }
+        .font(.caption)
+        .foregroundStyle(palette.muted)
+        .lineLimit(1)
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        if !entry.deleted || !entry.tags.isEmpty { tagsRow }
       }
-      .font(.caption)
-      .foregroundStyle(palette.muted)
-      .lineLimit(1)
-      .padding(.horizontal, 14).padding(.vertical, 7)
-      if !entry.deleted || !entry.tags.isEmpty { tagsRow }
       if entry.conflictOf != nil {
         HStack(spacing: 8) {
           if conflictOriginal != nil { Button("比较冲突") { comparing = true } }
@@ -270,6 +284,13 @@ struct SnippetReader: View {
           }
         }
       }
+      if detached && !entry.deleted {
+        if locked { Image(systemName: "lock.fill").help("已锁定编辑") }
+        readerButton("编辑标签", symbol: "tag") { editingTags = true }
+          .popover(isPresented: $editingTags, arrowEdge: .bottom) {
+            TagEditor(names: entry.tags, catalog: tagCatalog, edit: editTags)
+          }
+      }
       SnippetShareButton(entry: entry, tint: palette.accent)
         .frame(width: 20, height: 19)
       if entry.deleted {
@@ -287,7 +308,7 @@ struct SnippetReader: View {
         Menu {
           SingleFragmentMenu(fragments: entry.fragments, selection: $selectedFragment,
                              renaming: $renamingFragment, change: locked ? nil : updateFragments)
-          if !showEmptyNote, fragment?.note.isEmpty == true, !locked {
+          if detached || !showEmptyNote, fragment?.note.isEmpty == true, !locked {
             Button("添加备注…") { editingNoteID = fragment?.id }
           }
           Button("添加附件…") { attachmentTarget = fragment?.id }

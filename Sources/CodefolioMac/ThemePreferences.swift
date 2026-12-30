@@ -19,9 +19,9 @@ private struct ThemeArchive: Codable {
 
 struct ThemePreferences: View {
   private var store = StoredWorkspaceTheme()
+  @ObservedObject private var preview = WorkspaceThemePreview.shared
   @AppStorage("translucentSidebar") private var defaultTranslucent = true
-  @AppStorage("accentSidebarIcons") private var defaultIcons = true
-  @Environment(\.colorScheme) private var scheme
+  @AppStorage("accentSidebarIcons") private var defaultIcons = false
   @State private var draft = EditorTheme.presets[0]
   @State private var advanced = false
   @State private var renaming = false
@@ -32,9 +32,16 @@ struct ThemePreferences: View {
   @State private var exporting = false
   @State private var export = ExportFile()
   @State private var error: String?
-  private var palette: WorkspacePalette { WorkspacePalette(scheme: scheme) }
+  private var workspaceColorScheme: ColorScheme { store.forcedScheme ?? preview.systemScheme }
+  private var palette: WorkspacePalette {
+    WorkspacePalette(scheme: workspaceColorScheme, interface: draft.displayResolved().overrides)
+  }
   private var savedTheme: EditorTheme? { store.themes.first { $0.id == draft.id } }
-  private var dirty: Bool { draft != savedTheme }
+  private var contentDirty: Bool { draft != savedTheme }
+  private var activationDirty: Bool { preview.engaged?.activationDiffers(from: store) == true }
+  private var dirty: Bool { contentDirty || activationDirty || preview.engaged != nil }
+  private var editLocked: Bool { contentDirty }
+  private var effectiveMode: ThemeMode { preview.engaged?.mode ?? store.mode }
 
   var body: some View {
     VStack(spacing: 13) {
@@ -54,21 +61,28 @@ struct ThemePreferences: View {
       }
       HStack(spacing: 9) {
         management
-        Picker("外观", selection: Binding(get: { store.mode }, set: chooseMode)) {
+        Picker("外观", selection: Binding(get: { effectiveMode }, set: chooseMode)) {
           ForEach(ThemeMode.allCases) { Text($0.rawValue).tag($0) }
-        }.labelsHidden().frame(width: 132)
-        if store.mode == .single && store.single != draft.id {
-          Button("使用所选主题") { useSelectedTheme() }
+        }.labelsHidden().frame(width: 132).disabled(contentDirty)
+        if preview.engaged != nil {
+          Label("预览", systemImage: "eye").font(.caption).foregroundStyle(.secondary)
         }
         Spacer()
         Button("放弃更改") { resetDraft() }.disabled(!dirty)
         Button("应用", action: apply).buttonStyle(.borderedProminent).disabled(!dirty)
       }
     }
-    .onAppear { draft = store.active(for: scheme) }
+    .onAppear { alignDraftWithPersisted(); preview.disengage() }
+    .onDisappear { discardPreview() }
+    .onChange(of: preview.sessionGeneration) { _, _ in alignDraftWithPersisted() }
+    .onChange(of: preview.systemScheme) { _, _ in
+      guard preview.engaged == nil else { return }
+      alignDraftWithPersisted()
+    }
     .sheet(isPresented: $advanced) {
       ThemeAdvancedSettings(theme: draft, defaultIcons: defaultIcons, defaultTranslucent: defaultTranslucent) { value in
         draft = value
+        syncPreview()
       }
     }
     .alert("重新命名主题", isPresented: $renaming) {
@@ -78,7 +92,7 @@ struct ThemePreferences: View {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         draft.title = distinct(title, ignoring: draft.id)
-        apply()
+        syncPreview()
       }
     }
     .confirmationDialog("移除此主题？", isPresented: $deleting, titleVisibility: .visible) {
@@ -93,6 +107,7 @@ struct ThemePreferences: View {
         store.single = "paper"
         store.mode = .system
         store.legacy = "system"
+        preview.disengage()
         resetDraft()
       }
     } message: { Text("会清除自定主题，恢复所有内置主题和首选主题设置。") }
@@ -117,7 +132,7 @@ struct ThemePreferences: View {
       LazyVStack(spacing: 0) {
         ForEach(store.themes) { theme in
           Button {
-            draft = theme
+            selectTheme(theme)
           } label: {
             HStack(spacing: 9) {
               thumbnail(theme)
@@ -132,7 +147,7 @@ struct ThemePreferences: View {
               .background(draft.id == theme.id ? palette.selection : .clear)
               .contentShape(Rectangle())
           }.buttonStyle(.plain)
-            .disabled(dirty && draft.id != theme.id)
+            .disabled(editLocked && draft.id != theme.id)
             .accessibilityAddTraits(draft.id == theme.id ? .isSelected : [])
         }
       }
@@ -153,7 +168,10 @@ struct ThemePreferences: View {
           Spacer()
           Toggle("启用\(category.title)", isOn: Binding(
             get: { !draft.disabled.contains(category) },
-            set: { if $0 { draft.disabled.remove(category) } else { draft.disabled.insert(category) } }
+            set: {
+              if $0 { draft.disabled.remove(category) } else { draft.disabled.insert(category) }
+              syncPreview()
+            }
           )).labelsHidden().frame(width: ThemeTableHeader.toggleWidth)
           ColorPicker(category.title + "颜色", selection: categoryColor(category), supportsOpacity: false)
             .labelsHidden().disabled(!enabled).frame(width: ThemeTableHeader.colorWidth)
@@ -174,22 +192,19 @@ struct ThemePreferences: View {
 
   private var management: some View {
     Menu {
-      Button("设为浅色主题") { store.light = draft.id }.disabled(store.light == draft.id || dirty)
-      Button("设为深色主题") { store.dark = draft.id }.disabled(store.dark == draft.id || dirty)
-      if store.mode == .single {
-        Button("用作单个主题", action: useSelectedTheme).disabled(store.single == draft.id)
-      }
+      Button("设为浅色主题") { stageLight(draft.id) }.disabled(stagedLight == draft.id || editLocked)
+      Button("设为深色主题") { stageDark(draft.id) }.disabled(stagedDark == draft.id || editLocked)
       Divider()
-      Button("重新命名“\(draft.title)”…") { name = draft.title; renaming = true }.disabled(dirty)
+      Button("重新命名“\(draft.title)”…") { name = draft.title; renaming = true }.disabled(editLocked)
       Button("复制“\(draft.title)”") { create(from: draft, title: draft.title + " 副本") }
-      Button("移除“\(draft.title)”…") { deleting = true }.disabled(dirty || store.themes.count < 2)
+      Button("移除“\(draft.title)”…") { deleting = true }.disabled(editLocked || store.themes.count < 2)
       Menu("从模板新建") {
         ForEach(EditorTheme.presets) { theme in
           Button(theme.title) { create(from: theme, title: theme.title + " 自定") }
         }
-      }.disabled(dirty)
+      }.disabled(editLocked)
       Divider()
-      Button("导入主题…") { importing = true }.disabled(dirty)
+      Button("导入主题…") { importing = true }.disabled(editLocked)
       Button("导出主题…") {
         do {
           export = ExportFile(try JSONEncoder().encode(ThemeArchive(theme: draft)))
@@ -203,17 +218,30 @@ struct ThemePreferences: View {
     .fixedSize().accessibilityLabel("主题管理")
   }
 
+  private var stagedLight: String { preview.engaged?.lightID ?? store.light }
+  private var stagedDark: String { preview.engaged?.darkID ?? store.dark }
+  private var stagedSingle: String { preview.engaged?.singleID ?? store.single }
+
   private func assignment(for id: String) -> String? {
-    if store.mode == .single && store.single == id { return "当前使用" }
-    if store.light == id && store.dark == id { return "首选浅色 / 深色" }
-    if store.light == id { return "首选浅色" }
-    if store.dark == id { return "首选深色" }
+    if preview.engaged != nil, draft.id == id { return "预览中" }
+    if preview.engaged == nil, isCurrentlyApplied(id) { return "当前使用" }
+    if effectiveMode == .single && stagedSingle == id { return "单个主题" }
+    if stagedLight == id && stagedDark == id { return "首选浅色 / 深色" }
+    if stagedLight == id { return "首选浅色" }
+    if stagedDark == id { return "首选深色" }
     return nil
+  }
+
+  private func isCurrentlyApplied(_ id: String) -> Bool {
+    store.activeID(for: workspaceColorScheme) == id
   }
 
   private func categoryColor(_ category: SyntaxCategory) -> Binding<Color> {
     Binding(get: { Color(themeRGB: draft.tokenRGB(category)) },
-            set: { if let value = $0.themeRGB { draft.tokens[category] = value } })
+            set: {
+              if let value = $0.themeRGB { draft.tokens[category] = value }
+              syncPreview()
+            })
   }
 
   private func option(_ key: ThemeOption, _ fallback: Bool) -> Binding<Bool> {
@@ -221,13 +249,17 @@ struct ThemePreferences: View {
       var options = draft.overrides
       options.options[key.rawValue] = value
       draft.interface = options
+      syncPreview()
     })
   }
 
   private func swatch(_ title: String, _ value: Binding<UInt32>) -> some View {
     VStack(spacing: 3) {
       ColorPicker(title, selection: Binding(get: { Color(themeRGB: value.wrappedValue) },
-        set: { if let color = $0.themeRGB { value.wrappedValue = color } }), supportsOpacity: false).labelsHidden()
+        set: {
+          if let color = $0.themeRGB { value.wrappedValue = color }
+          syncPreview()
+        }), supportsOpacity: false).labelsHidden()
       Text(title).font(.caption2).foregroundStyle(.secondary)
     }.frame(maxWidth: .infinity)
   }
@@ -243,24 +275,98 @@ struct ThemePreferences: View {
       .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(palette.line) }
   }
 
+  private func persistedColorScheme() -> ColorScheme { workspaceColorScheme }
+
+  private func persistedActive() -> EditorTheme { store.active(for: persistedColorScheme()) }
+
+  private func alignDraftWithPersisted() { draft = persistedActive() }
+
   private func resetDraft() {
-    draft = store.themes.first { $0.id == draft.id } ?? store.active(for: scheme)
+    discardPreview()
+    alignDraftWithPersisted()
+  }
+
+  func discardPreview() {
+    preview.disengage()
+  }
+
+  private func selectTheme(_ theme: EditorTheme) {
+    guard !editLocked else { return }
+    draft = theme
+    stageSingle(theme.id)
+  }
+
+  private func draftForSystemPreview(light: String, dark: String) -> EditorTheme {
+    let system = preview.systemScheme
+    let preferredID = system == .dark ? dark : light
+    return store.themes.first { $0.id == preferredID }
+      ?? EditorTheme.presets[system == .dark ? 1 : 0]
+  }
+
+  private func legacyForSystemPreview() -> String {
+    switch store.legacy {
+    case "light", "dark": return store.legacy
+    default: return "system"
+    }
+  }
+
+  private func commitSystemPreview(light: String, dark: String) {
+    draft = draftForSystemPreview(light: light, dark: dark)
+    commitPreview(mode: .system, single: store.single, light: light, dark: dark,
+                  legacy: legacyForSystemPreview())
   }
 
   private func chooseMode(_ mode: ThemeMode) {
-    store.mode = mode
-    if mode == .single { useSelectedTheme() } else { store.legacy = "system" }
+    if mode == .system {
+      draft = draftForSystemPreview(light: stagedLight, dark: stagedDark)
+      commitPreview(mode: .system, single: store.single, light: stagedLight, dark: stagedDark, legacy: "system")
+    } else {
+      stageSingle(draft.id)
+    }
   }
 
-  private func useSelectedTheme() {
-    if dirty { apply() }
-    store.single = draft.id
+  private func stageLight(_ id: String) {
+    commitSystemPreview(light: id, dark: stagedDark)
+  }
+
+  private func stageDark(_ id: String) {
+    commitSystemPreview(light: stagedLight, dark: id)
+  }
+
+  private func stageSingle(_ id: String) {
+    commitPreview(mode: .single, single: id, light: stagedLight, dark: stagedDark, legacy: store.legacy)
+  }
+
+  private func syncPreview() {
+    commitPreview(mode: effectiveMode, single: stagedSingle, light: stagedLight, dark: stagedDark,
+                  legacy: preview.engaged?.legacy ?? store.legacy)
+  }
+
+  private func commitPreview(mode: ThemeMode, single: String, light: String, dark: String, legacy: String) {
+    preview.engage(draft: draft, mode: mode, singleID: single, lightID: light, darkID: dark, legacy: legacy,
+                   store: store)
   }
 
   private func apply() {
-    var themes = (try? JSONDecoder().decode([String: EditorTheme].self, from: store.data)) ?? [:]
-    themes[draft.id] = draft
-    if let data = try? JSONEncoder().encode(themes) { store.data = data }
+    if contentDirty {
+      var themes = (try? JSONDecoder().decode([String: EditorTheme].self, from: store.data)) ?? [:]
+      if let builtin = EditorTheme.presets.first(where: { $0.id == draft.id }), draft == builtin {
+        themes.removeValue(forKey: draft.id)
+      } else {
+        themes[draft.id] = draft
+      }
+      if let data = try? JSONEncoder().encode(themes) { store.data = data }
+    }
+    if let engaged = preview.engaged {
+      store.mode = engaged.mode
+      store.single = engaged.singleID
+      store.light = engaged.lightID
+      store.dark = engaged.darkID
+      if engaged.mode == .system { store.legacy = "system" }
+      else if engaged.legacy == "dark" || engaged.legacy == "light" { store.legacy = engaged.legacy }
+    }
+    preview.disengage()
+    alignDraftWithPersisted()
   }
 
   private func distinct(_ title: String, ignoring: String? = nil) -> String {
@@ -278,7 +384,7 @@ struct ThemePreferences: View {
     draft = template
     draft.id = UUID().uuidString.lowercased()
     draft.title = distinct(title)
-    apply()
+    stageSingle(draft.id)
   }
 
   private func remove() {
@@ -294,8 +400,9 @@ struct ThemePreferences: View {
     store.removed = removed
     if store.light == removedID { store.light = (remaining.first { !$0.dark } ?? first).id }
     if store.dark == removedID { store.dark = (remaining.first { $0.dark } ?? first).id }
-    if store.single == removedID { store.single = (scheme == .dark ? store.dark : store.light) }
-    draft = store.active(for: scheme)
+    if store.single == removedID { store.single = (persistedColorScheme() == .dark ? store.dark : store.light) }
+    alignDraftWithPersisted()
+    preview.disengage()
   }
 }
 

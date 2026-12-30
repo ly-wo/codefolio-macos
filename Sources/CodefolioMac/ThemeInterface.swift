@@ -161,15 +161,28 @@ struct StoredWorkspaceTheme: DynamicProperty {
 
 extension EnvironmentValues {
   @Entry var editorTheme: EditorTheme? = nil
+  /// User-defined interface colors before `displayResolved()` derivation (for explicit override detection).
+  @Entry var workspaceThemeOverrides: ThemeInterface = ThemeInterface()
 }
 
 struct ApplyWorkspaceTheme: ViewModifier {
-  @Environment(\.colorScheme) private var scheme
+  @ObservedObject private var preview = WorkspaceThemePreview.shared
   private var store = StoredWorkspaceTheme()
 
   func body(content: Content) -> some View {
-    let resolved = store.forcedScheme ?? scheme
-    content.environment(\.editorTheme, store.active(for: resolved)).preferredColorScheme(store.forcedScheme)
+    let forced = forcedColorScheme()
+    let effectiveScheme = forced ?? preview.systemScheme
+    let active = preview.engaged?.draft ?? store.active(for: effectiveScheme)
+    content
+      .environment(\.editorTheme, active.displayResolved())
+      .environment(\.workspaceThemeOverrides, active.overrides)
+      .environment(\.colorScheme, effectiveScheme)
+      .preferredColorScheme(effectiveScheme)
+  }
+
+  private func forcedColorScheme() -> ColorScheme? {
+    if let engaged = preview.engaged { return engaged.forcedScheme() }
+    return store.forcedScheme
   }
 }
 
@@ -183,4 +196,16 @@ struct WorkspaceBackdrop: NSViewRepresentable {
   }
 
   func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+extension Color {
+  static func contrastingText(on rgb: UInt32) -> Color {
+    // Compare black and white contrast against the actual override, independent of system appearance.
+    func linear(_ shift: Int) -> Double {
+      let value = Double((rgb >> shift) & 255) / 255
+      return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+    let luminance = 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+    return luminance > 0.179 ? .black : .white
+  }
 }

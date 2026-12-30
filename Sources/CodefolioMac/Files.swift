@@ -33,9 +33,13 @@ struct WorkspacePalette {
   private var isDark: Bool { scheme == .dark }
   var accent: Color { interface.color(.accent, fallback: color(isDark ? 0xF4BA76 : 0x894906)) }
   var ink: Color { interface.color(.foreground, fallback: color(isDark ? 0xF1EEE8 : 0x242118)) }
-  var muted: Color { color(isDark ? 0xA6A29F : 0x625B51) }
+  var muted: Color {
+    interface.color(.foreground, fallback: ink).opacity(isDark ? 0.62 : 0.58)
+  }
   var canvas: Color { interface.color(.background, fallback: color(isDark ? 0x151519 : 0xFFFCF7)) }
-  var panel: Color { color(isDark ? 0x19191D : 0xF8F5EF) }
+  var panel: Color {
+    interface.color(.listBackground, fallback: color(isDark ? 0x19191D : 0xF8F5EF))
+  }
   var line: Color { interface.color(.sectionDivider, fallback: color(isDark ? 0x333137 : 0xD8D0C4)) }
   var selection: Color { interface.color(.selected, fallback: color(isDark ? 0x34291F : 0xF3E4D0)) }
   var onAccent: Color { interface.color(.onAccent, fallback: color(isDark ? 0x29190B : 0xFFF7E9)) }

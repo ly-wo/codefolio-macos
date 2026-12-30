@@ -7,6 +7,7 @@ struct FragmentTabs: View {
   @Binding var selection: String?
   @Binding var renaming: String?
   var change: (([Fragment]) -> Bool)?
+  var openWindow: ((String) -> Void)? = nil
   @Environment(\.colorScheme) private var scheme
   @Environment(\.editorTheme) private var theme
   @Namespace private var viewport
@@ -149,6 +150,9 @@ struct FragmentTabs: View {
     } else {
       let button = interactiveTab(fragment, width: width)
         .contextMenu {
+          if let openWindow {
+            Button("在新窗口中打开") { openWindow(fragment.id) }
+          }
           if let edits {
             Button("重命名") { beginRename(fragment) }
             Button("复制子片段") { edits.duplicate(fragment) }
@@ -188,9 +192,13 @@ struct FragmentTabs: View {
 
   @ViewBuilder
   private func interactiveTab(_ fragment: Fragment, width: CGFloat) -> some View {
+    let button = tabButton(fragment, width: width)
+      .simultaneousGesture(TapGesture(count: 2).onEnded {
+        if let openWindow { openWindow(fragment.id) }
+        else if change != nil { beginRename(fragment) }
+      })
     if change != nil {
-      tabButton(fragment, width: width)
-        .simultaneousGesture(TapGesture(count: 2).onEnded { beginRename(fragment) })
+      button
         .simultaneousGesture(
           DragGesture(minimumDistance: 5, coordinateSpace: .named(viewport))
             .updating($trackingDrag) { _, tracking, _ in tracking = true }
@@ -206,7 +214,7 @@ struct FragmentTabs: View {
             }
         )
     } else {
-      tabButton(fragment, width: width)
+      button
     }
   }
 
@@ -315,7 +323,7 @@ struct FragmentTabs: View {
       else if hoveredTab == fragment.id { hoveredTab = nil }
     }
     .opacity(drag?.id == fragment.id ? 0.5 : 1)
-    .help(fragment.label)
+    .help(openWindow == nil ? fragment.label : fragment.label + " · 双击在新窗口中打开")
     .accessibilityAddTraits(isActive ? .isSelected : [])
   }
 

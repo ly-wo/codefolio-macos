@@ -17,8 +17,9 @@ final class AssistantEditor: ObservableObject {
   struct Undo {
     let session: UUID
     let entry: Entry
-    let inserted: Fragment
-    let originalID: String
+    let applied: Fragment
+    let original: Fragment
+    var replaced: Bool { applied.id == original.id }
   }
   @Published var target: Target?
   @Published var undo: Undo?
@@ -51,15 +52,15 @@ final class AssistantEditor: ObservableObject {
   }
 
   func revert(model: LibraryModel, currentID: String?, locked: Bool) -> String? {
-    guard let undo, !locked, model.librarySession == undo.session, currentID == undo.inserted.id,
-          let latest = model.ledger.entries[undo.entry.id], AssistantEdit.unchanged(latest, since: undo.entry), matchesEditor(undo.inserted) else {
+    guard let undo, !locked, model.librarySession == undo.session, currentID == undo.applied.id,
+          let latest = model.ledger.entries[undo.entry.id], AssistantEdit.unchanged(latest, since: undo.entry), matchesEditor(undo.applied) else {
       warning = "标签页已更改，无法安全撤销。"; self.undo = nil; return nil
     }
     do {
-      let updated = try AssistantEdit.removing(undo.inserted, from: latest)
+      let updated = try AssistantEdit.reverting(undo.applied, original: undo.original, from: latest)
       guard model.save(updated) else { return nil }
       self.undo = nil
-      return undo.originalID
+      return undo.original.id
     } catch { warning = error.localizedDescription; return nil }
   }
 }
@@ -177,7 +178,7 @@ struct AssistantPanel: View {
       }
       ScrollView {
         VStack(alignment: .leading, spacing: compact ? 4 : 8) {
-          Text(connection.model + " · " + connection.billing).fontWeight(.medium)
+          Text(connection.model + " · " + (connection.httpNotice ?? connection.billing)).fontWeight(.medium)
           if let url = try? connection.endpoint() {
             Text(url.absoluteString).font(.caption.monospaced()).foregroundStyle(palette.muted).textSelection(.enabled)
           }
@@ -223,17 +224,21 @@ struct AssistantPanel: View {
             Text("新标签页").foregroundStyle(palette.muted)
             TextField("名称", text: $title).textFieldStyle(.roundedBorder)
           }
-          Text("原文不变，备注和附件留在原标签页。请检查附件引用。").font(.caption).foregroundStyle(palette.muted)
+          Text(target.selection == nil ? "替换当前页正文，保留备注和附件。" : "仅替换选中内容，保留备注和附件。")
+            .font(.caption).foregroundStyle(palette.muted)
         }
-        HStack {
+        HStack(spacing: 6) {
           Button("返回") { result = nil; copied = false; feedback = "" }
           Button(copied ? "已复制" : "复制结果") {
             NSPasteboard.general.clearContents()
             copied = NSPasteboard.general.setString(suggestion.answer, forType: .string)
           }
-          Spacer()
+          Spacer(minLength: 0)
           if action == .rewrite {
-            Button("存为新标签页") { save(suggestion) }.buttonStyle(.borderedProminent)
+            Button("存为新标签页") { save(suggestion, replace: false) }
+              .help("保留原文，新标签页不复制备注和附件")
+            Button("替换") { save(suggestion, replace: true) }.buttonStyle(.borderedProminent)
+              .help(target.selection == nil ? "替换当前标签页正文" : "替换选中内容")
           }
         }
       }.padding(12).background(palette.panel)
@@ -269,15 +274,18 @@ struct AssistantPanel: View {
     }
   }
 
-  private func save(_ suggestion: Suggestion) {
-    guard current, permitted, store.revision == suggestion.revision, result != nil,
+  private func save(_ suggestion: Suggestion, replace: Bool) {
+    guard current, permitted, store.revision == suggestion.revision, result?.edit.variantID == suggestion.edit.variantID,
           let latest = model.ledger.entries[target.entry.id] else { return }
     do {
-      let draft = try suggestion.edit.inserting(suggestion.answer, title: title, into: latest)
-      guard let inserted = draft.fragments.first(where: { $0.id == suggestion.edit.variantID }),
+      let draft = try replace
+        ? suggestion.edit.replacing(suggestion.answer, in: latest)
+        : suggestion.edit.inserting(suggestion.answer, title: title, into: latest)
+      let id = replace ? target.fragment.id : suggestion.edit.variantID
+      guard let applied = draft.fragments.first(where: { $0.id == id }),
             model.save(draft), let saved = model.ledger.entries[draft.id] else { return }
-      editor.undo = .init(session: target.session, entry: saved, inserted: inserted, originalID: target.fragment.id)
-      selectedFragment = inserted.id
+      editor.undo = .init(session: target.session, entry: saved, applied: applied, original: target.fragment)
+      selectedFragment = id
       close()
     } catch { feedback = error.localizedDescription }
   }

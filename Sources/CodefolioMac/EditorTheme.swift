@@ -47,6 +47,13 @@ struct EditorTheme: Codable, Equatable, Identifiable {
 
   var overrides: ThemeInterface { interface ?? ThemeInterface() }
 
+  /// Filled interface for live workspace display only; does not affect persisted themes.
+  func displayResolved() -> EditorTheme {
+    var copy = self
+    copy.interface = overrides.mergingDerived(from: self)
+    return copy
+  }
+
   func tokenRGB(_ category: SyntaxCategory) -> UInt32 {
     if let value = tokens[category] { return value }
     switch category {
@@ -85,6 +92,68 @@ struct EditorTheme: Codable, Equatable, Identifiable {
          tokens: [.comment: rgb[4], .keyword: rgb[5], .string: rgb[6], .number: rgb[7],
                   .operation: rgb[5], .punctuation: rgb[4], .invisible: rgb[4], .line: rgb[4]])
   }
+}
+
+extension ThemeInterface {
+  func mergingDerived(from theme: EditorTheme) -> ThemeInterface {
+    var merged = self
+    for role in ThemeRole.allCases where merged.colors[role.rawValue] == nil {
+      if let rgb = ThemeInterface.derivedRGB(role, theme: theme) {
+        merged.colors[role.rawValue] = rgb
+      }
+    }
+    return merged
+  }
+
+  static func derivedRGB(_ role: ThemeRole, theme: EditorTheme) -> UInt32? {
+    let bg = theme.background
+    let text = theme.text
+    let current = theme.current
+    let selection = theme.selection
+    let keyword = theme.tokenRGB(.keyword)
+    let string = theme.tokenRGB(.string)
+    let comment = theme.tokenRGB(.comment)
+    let accent = keyword
+    let line = ThemeRGB.mix(bg, text, 0.18)
+    let raised = theme.dark ? ThemeRGB.lighten(bg, 0.05) : ThemeRGB.darken(bg, 0.03)
+    let sunken = theme.dark ? ThemeRGB.darken(bg, 0.04) : ThemeRGB.lighten(bg, 0.02)
+    switch role {
+    case .background: return bg
+    case .foreground, .snippetTitle, .attachmentTitle, .tabTitle, .tabHoverTitle, .tabActiveTitle, .previewText:
+      return text
+    case .accent, .cursor, .previewLink, .calloutNote: return accent
+    case .onAccent: return theme.dark ? bg : 0xfff7e9
+    case .selected, .sidebarInactive, .listInactive, .selectedText, .tabHoverBackground, .tabActiveBackground:
+      return selection
+    case .currentLine, .markdownCodeLine, .previewCode: return current
+    case .sectionDivider, .subsectionDivider, .itemDivider, .tabDivider, .toolbarDivider, .previewBorder, .previewQuote:
+      return line
+    case .sidebarBackground: return theme.dark ? ThemeRGB.mix(bg, 0x000000, 0.12) : ThemeRGB.mix(bg, 0xffffff, 0.35)
+    case .listBackground, .tabBackground: return raised
+    case .snippetBackground: return bg
+    case .previewBackground, .attachmentBackground, .toolbar, .detachedToolbar, .assistantBar:
+      return sunken
+    case .previewKeyword, .calloutImportant: return keyword
+    case .previewString, .calloutTip: return string
+    case .previewNumber, .calloutWarning: return theme.tokenRGB(.number)
+    case .previewComment: return comment
+    case .calloutCaution: return theme.tokenRGB(.number)
+    }
+  }
+}
+
+private enum ThemeRGB {
+  static func mix(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
+    let t = max(0, min(1, t))
+    func ch(_ c: UInt32, _ i: Int) -> Double { Double((c >> i) & 255) }
+    let r = ch(a, 16) * (1 - t) + ch(b, 16) * t
+    let g = ch(a, 8) * (1 - t) + ch(b, 8) * t
+    let b = ch(a, 0) * (1 - t) + ch(b, 0) * t
+    return UInt32(r.rounded()) << 16 | UInt32(g.rounded()) << 8 | UInt32(b.rounded())
+  }
+
+  static func lighten(_ c: UInt32, _ amount: Double) -> UInt32 { mix(c, 0xffffff, amount) }
+  static func darken(_ c: UInt32, _ amount: Double) -> UInt32 { mix(c, 0x000000, amount) }
 }
 
 extension Color {

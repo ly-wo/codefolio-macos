@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 
 package struct AssistantError: LocalizedError, Equatable {
   package let message: String
@@ -28,7 +27,8 @@ package struct AssistantConnection: Codable, Equatable, Identifiable, Sendable {
   package var header = "X-API-Key"
   package var wire: Wire
   package var model = ""
-  package var allowInsecureLAN = false
+  // Older builds require this key to decode the saved connection list.
+  private var allowInsecureLAN = false
   package var credentialID: UUID?
 
   package init(_ kind: Kind, id: UUID = UUID()) {
@@ -47,7 +47,10 @@ package struct AssistantConnection: Codable, Equatable, Identifiable, Sendable {
 
   package var needsKey: Bool { auth != .none && kind != .subscription }
   package var configurableAddress: Bool { [.local, .remote, .custom].contains(kind) }
-  package var requiresLANConsent: Bool { kind == .remote && address.lowercased().hasPrefix("http://") }
+  package var httpNotice: String? {
+    guard kind == .remote || kind == .custom, address.lowercased().hasPrefix("http://") else { return nil }
+    return needsKey ? "HTTP 会明文传输密钥和正文。" : "HTTP 会明文传输正文。"
+  }
   package var billing: String {
     switch kind {
     case .local: "本机地址 · 服务仍可能转发到云端"
@@ -57,13 +60,6 @@ package struct AssistantConnection: Codable, Equatable, Identifiable, Sendable {
     case .api: "OpenAI API 单独计费"
     case .custom: "自定义服务 · 费用由服务商决定"
     }
-  }
-
-  private static func privateIPv4(_ host: String) -> Bool {
-    var addr = in_addr()
-    guard inet_pton(AF_INET, host, &addr) == 1 else { return false }
-    let value = UInt32(bigEndian: addr.s_addr)
-    return value >> 24 == 10 || value >> 20 == 0xac1 || value >> 16 == 0xc0a8
   }
 
   package func endpoint(catalog: Bool = false) throws -> URL {
@@ -81,14 +77,7 @@ package struct AssistantConnection: Codable, Equatable, Identifiable, Sendable {
     }
     let loopback = ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host)
     if kind == .local && !loopback { throw AssistantError("请使用本机回环地址，其他主机请添加远端 Ollama。") }
-    if kind == .remote && (loopback || host == "ollama.com") {
-      throw AssistantError("请改用本机 Ollama 或 Ollama Cloud 连接。")
-    }
-    if scheme != "https" && !(kind == .local && loopback) {
-      guard kind == .remote, Self.privateIPv4(host), auth == .none, allowInsecureLAN else {
-        throw AssistantError("请使用 HTTPS。仅允许明确确认的免密内网 Ollama 使用 HTTP。")
-      }
-    }
+    if kind == .remote && host == "ollama.com" { throw AssistantError("请使用 Ollama Cloud 连接。") }
     if auth == .header {
       let valid = header.range(of: #"\A[a-zA-Z][a-zA-Z0-9-]{0,63}\z"#, options: .regularExpression) != nil
       let reserved = ["authorization", "cookie", "host", "connection", "transfer-encoding", "forwarded",

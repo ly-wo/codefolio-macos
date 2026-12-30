@@ -19,18 +19,16 @@ final class AssistantTests: XCTestCase {
     let request = try AssistantClient(remote, secret: "demo-sample").request(nil)
     XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), "demo-sample")
     XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
-    for invalid in ["http://nas.example.invalid", "https://someone@example.invalid", "https://host?key=1",
-                    "https://host#fragment", "file:///tmp/test", "https://127.0.0.1/"] {
+    for invalid in ["http://someone:password@example.invalid", "https://host?key=1",
+                    "https://host#fragment", "file:///tmp/test", "http://host:65536", "http://ollama.com"] {
       remote.address = invalid
       XCTAssertThrowsError(try remote.endpoint())
     }
-    remote.address = "http://192.168.2.4:11434"
-    remote.allowInsecureLAN = true
-    XCTAssertThrowsError(try remote.endpoint())
-    remote.auth = .none
-    XCTAssertEqual(try remote.endpoint().path, "/api/chat")
-    remote.allowInsecureLAN = false
-    XCTAssertThrowsError(try remote.endpoint())
+    for kind in [AssistantConnection.Kind.api, .subscription, .cloud] {
+      var fixed = AssistantConnection(kind)
+      fixed.address = fixed.address.replacingOccurrences(of: "https:", with: "http:")
+      XCTAssertThrowsError(try fixed.endpoint())
+    }
     var plan = AssistantConnection(.subscription)
     plan.address = "https://other.example.invalid/v1"
     XCTAssertThrowsError(try AssistantClient(plan, secret: "demo").request(nil))
@@ -38,6 +36,30 @@ final class AssistantTests: XCTestCase {
     local.address = "http://10.0.0.5"
     XCTAssertThrowsError(try local.endpoint())
     XCTAssertThrowsError(try AssistantClient(.init(.cloud)).request(nil))
+  }
+
+  func testHTTPConnectionsWithAndWithoutAuthentication() throws {
+    let prompt = try AssistantPrompt(action: .explain, instruction: "", source: fixture)
+    for wire in AssistantConnection.Wire.allCases {
+      var profile = AssistantConnection(wire == .ollama ? .remote : .custom)
+      profile.model = "test"
+      profile.wire = wire
+      let catalog = wire == .ollama ? "/api/tags" : "/models"
+      let generate = wire == .ollama ? "/api/chat" : wire == .chat ? "/chat/completions" : "/responses"
+      for host in ["nas.example.invalid", "192.168.2.4", "203.0.113.5", "[2001:db8::5]", "127.0.0.1"] {
+        profile.address = "http://\(host):8080/proxy"
+        for auth in AssistantConnection.Auth.allCases {
+          profile.auth = auth
+          let saved = try JSONDecoder().decode(AssistantConnection.self, from: JSONEncoder().encode(profile))
+          let client = AssistantClient(saved, secret: "example")
+          for (request, suffix) in try [(client.request(nil), catalog), (client.request(prompt), generate)] {
+            XCTAssertEqual(request.url?.absoluteString, profile.address + suffix)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), auth == .bearer ? "Bearer example" : nil)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), auth == .header ? "example" : nil)
+          }
+        }
+      }
+    }
   }
 
   func testModelCatalogAndPayloads() throws {
@@ -98,7 +120,7 @@ final class AssistantTests: XCTestCase {
     XCTAssertEqual(draft.fragments[1].note, "")
     XCTAssertEqual(edit.differences("new").map(\.mark), ["−","+"])
     XCTAssertThrowsError(try edit.inserting("new", title: "输出", into: draft))
-    XCTAssertEqual(try AssistantEdit.removing(draft.fragments[1], from: draft), item)
+    XCTAssertEqual(try AssistantEdit.reverting(draft.fragments[1], original: source, from: draft), item)
     var acknowledged = item
     acknowledged.version = 42
     XCTAssertEqual(try edit.inserting("new", title: "输出", into: acknowledged).version, 42)
@@ -106,7 +128,7 @@ final class AssistantTests: XCTestCase {
     XCTAssertThrowsError(try edit.inserting("new", title: "输出", into: acknowledged))
     var changed = draft
     changed.fragments[1].content += "!"
-    XCTAssertThrowsError(try AssistantEdit.removing(draft.fragments[1], from: changed))
+    XCTAssertThrowsError(try AssistantEdit.reverting(draft.fragments[1], original: source, from: changed))
     var fresh = item
     fresh.fragments[0].content += "\n"
     XCTAssertThrowsError(try edit.inserting("new", title: "输出", into: fresh))
@@ -117,6 +139,40 @@ final class AssistantTests: XCTestCase {
     try ledger.save(draft)
     try LibraryBackup(ledger: ledger).write(to: path)
     XCTAssertEqual(try LibraryBackup.read(from: path).entries.first?.fragments, draft.fragments)
+  }
+
+  func testReplaceSelectionAndDocumentPreserveIdentityAndUndo() throws {
+    var source = Fragment(title: "示例", language: "Swift", content: "🌿\r\n改这里 / 改这里\nend")
+    source.note = "保留"
+    source.attachments = [.init(name: "demo.bin", data: Data([1, 0, 255]))]
+    let item = Entry(title: "替换", fragments: [Fragment(content: "其他标签"), source])
+    let range = (source.content as NSString).range(of: "改这里", options: .backwards)
+    let edit = try AssistantEdit(entry: item, fragmentID: source.id, selection: range,
+                                 action: .rewrite, instruction: "简化")
+    var expected = item
+    expected.fragments[1].content = "🌿\r\n改这里 / 完成\nend"
+    let saved = try edit.replacing("完成", in: item)
+    XCTAssertEqual(saved, expected)
+    XCTAssertEqual(try AssistantEdit.reverting(saved.fragments[1], original: source, from: saved), item)
+    XCTAssertThrowsError(try edit.replacing("完成", in: saved))
+    XCTAssertThrowsError(try edit.replacing("改这里", in: item))
+    XCTAssertThrowsError(try edit.replacing("  ", in: item))
+    var changed = saved
+    changed.fragments[1].content += "!"
+    XCTAssertThrowsError(try AssistantEdit.reverting(saved.fragments[1], original: source, from: changed))
+    let single = Entry(title: "全文", fragments: [source])
+    let full = try AssistantEdit(entry: single, fragmentID: source.id, selection: nil,
+                                 action: .rewrite, instruction: "简化")
+    var acknowledged = single
+    acknowledged.version = 42
+    let replaced = try full.replacing("new", in: acknowledged)
+    XCTAssertEqual(replaced.fragments[0].content, "new")
+    XCTAssertEqual(try AssistantEdit.reverting(replaced.fragments[0], original: source, from: replaced), acknowledged)
+    acknowledged.fragments[0].note = "来自另一窗口"
+    XCTAssertThrowsError(try full.replacing("new", in: acknowledged))
+    let explanation = try AssistantEdit(entry: single, fragmentID: source.id, selection: nil,
+                                        action: .explain, instruction: "")
+    XCTAssertThrowsError(try explanation.replacing("new", in: single))
   }
 
   func testFolderAndSecretGuard() throws {

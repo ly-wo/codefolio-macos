@@ -175,7 +175,7 @@ struct ModelConnectionsView: View {
         }
         field("服务地址") {
           if draft.configurableAddress {
-            TextField(draft.wire == .ollama ? "https://host/ollama" : "https://host/v1", text: secured(\.address))
+            TextField(draft.wire == .ollama ? "http://host:11434" : "http://host:8080/v1", text: secured(\.address))
               .accessibilityLabel("服务地址")
           } else { Text(draft.address).textSelection(.enabled) }
         }
@@ -186,11 +186,8 @@ struct ModelConnectionsView: View {
             }.labelsHidden()
           }
         }
-        if draft.requiresLANConsent {
-          field("明文连接") {
-            Toggle("允许可信内网 HTTP，仅限免密，正文可能被读取", isOn: $draft.allowInsecureLAN)
-              .font(.caption).disabled(draft.needsKey)
-          }
+        if let notice = draft.httpNotice {
+          field("") { Text(notice).font(.caption).foregroundStyle(palette.muted) }
         }
         if draft.auth == .header { field("请求头") { TextField("X-API-Key", text: secured(\.header)) } }
         if draft.needsKey { credential }
@@ -300,7 +297,7 @@ struct ModelConnectionsView: View {
       guard draft[keyPath: path] != value else { return }
       draft[keyPath: path] = value
       if path != \AssistantConnection.wire as AnyKeyPath {
-        secret = ""; draft.credentialID = nil; draft.allowInsecureLAN = false; reveal = false
+        secret = ""; draft.credentialID = nil; reveal = false
       }
       resetTest()
     })

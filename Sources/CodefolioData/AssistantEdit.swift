@@ -30,7 +30,7 @@ package struct AssistantEdit: Sendable {
     return current == expected
   }
 
-  package func inserting(_ result: String, title: String, into current: Entry) throws -> Entry {
+  private func rewrite(_ result: String, in current: Entry) throws -> (index: Int, content: String) {
     guard Self.unchanged(current, since: entry), !current.deleted, prompt.action == .rewrite,
           !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
           result != prompt.source, !current.fragments.contains(where: { $0.id == variantID }),
@@ -38,8 +38,19 @@ package struct AssistantEdit: Sendable {
           current.fragments[index].content.utf8.elementsEqual(fragment.content.utf8) else {
       throw AssistantError("原文已更改或建议没有变化，请重新检查。")
     }
+    return (index, (fragment.content as NSString).replacingCharacters(in: range, with: result))
+  }
+
+  package func replacing(_ result: String, in current: Entry) throws -> Entry {
+    let change = try rewrite(result, in: current)
+    var draft = current
+    draft.fragments[change.index].content = change.content
+    return draft
+  }
+
+  package func inserting(_ result: String, title: String, into current: Entry) throws -> Entry {
+    let (index, text) = try rewrite(result, in: current)
     let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    let text = (fragment.content as NSString).replacingCharacters(in: range, with: result)
     var next = Fragment(title: name.isEmpty ? "改写" : String(name.prefix(80)), language: fragment.language, content: text)
     next.id = variantID
     var draft = current
@@ -47,14 +58,18 @@ package struct AssistantEdit: Sendable {
     return draft
   }
 
-  package static func removing(_ saved: Fragment, from current: Entry) throws -> Entry {
-    guard !current.deleted, current.fragments.count > 1,
+  package static func reverting(_ saved: Fragment, original: Fragment, from current: Entry) throws -> Entry {
+    guard !current.deleted, current.fragments.contains(where: { $0.id == original.id }),
           let index = current.fragments.firstIndex(where: { $0 == saved }),
           current.fragments[index].content.utf8.elementsEqual(saved.content.utf8) else {
-      throw AssistantError("新标签页已发生变化，无法安全撤销。")
+      throw AssistantError("标签页已发生变化，无法安全撤销。")
     }
     var draft = current
-    draft.fragments.remove(at: index)
+    if saved.id == original.id {
+      draft.fragments[index].content = original.content
+    } else {
+      draft.fragments.remove(at: index)
+    }
     return draft
   }
 

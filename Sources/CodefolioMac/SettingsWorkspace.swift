@@ -58,6 +58,9 @@ struct SettingsWorkspace: View {
       onSizeChange: { if $0 != availableSize { availableSize = $0 } }
     ))
     .onAppear { tools.attach(model) }
+    .onChange(of: navigation.settingsPage) { old, new in
+      if old == SettingsPage.theme.rawValue, new != old { WorkspaceThemePreview.shared.disengage() }
+    }
     .alert("Codefolio", isPresented: Binding(
       get: { tools.error != nil }, set: { if !$0 { tools.error = nil } }
     )) {
@@ -190,7 +193,12 @@ private struct SettingsWindowInfo: NSViewRepresentable {
       window.toolbar = navigationBar
       center.addObserver(self, selector: #selector(refresh(_:)), name: NSWindow.didChangeScreenNotification, object: window)
       center.addObserver(self, selector: #selector(refresh(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+      center.addObserver(self, selector: #selector(settingsWillClose(_:)), name: NSWindow.willCloseNotification, object: window)
       refresh()
+    }
+
+    @objc private func settingsWillClose(_ notification: Notification) {
+      WorkspaceThemePreview.shared.disengage()
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -268,7 +276,7 @@ private struct GeneralPreferences: View {
   @AppStorage("snippetListPreview") private var preview = SnippetListPreview.note
   @AppStorage("showSnippetListTags") private var showTags = true
   @AppStorage("showSnippetListCategory") private var showCategory = true
-  @AppStorage("snippetListCategory") private var category = SnippetListCategory.language
+  @AppStorage("snippetListCategory") private var category = SnippetListCategory.folder
   @AppStorage("alwaysShowSnippetNote") private var showNote = true
   @AppStorage("optimizeImageAttachments") private var optimizeImages = false
   @AppStorage("showLibrarySidebar") private var sidebar = true

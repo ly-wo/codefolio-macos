@@ -35,6 +35,7 @@ struct LibraryWorkspace: View {
   @Environment(\.openSettings) private var openSettings
   @Environment(\.colorScheme) private var scheme
   @Environment(\.editorTheme) private var theme
+  @Environment(\.workspaceThemeOverrides) private var rawThemeOverrides
   @Environment(\.controlActiveState) private var windowActivity
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @State private var columns = NavigationSplitViewVisibility.all
@@ -64,9 +65,9 @@ struct LibraryWorkspace: View {
   @AppStorage("snippetListPreview") private var listPreview = SnippetListPreview.note
   @AppStorage("showSnippetListTags") private var showListTags = true
   @AppStorage("showSnippetListCategory") private var showListCategory = true
-  @AppStorage("snippetListCategory") private var listCategory = SnippetListCategory.language
+  @AppStorage("snippetListCategory") private var listCategory = SnippetListCategory.folder
   @AppStorage("translucentSidebar") private var translucentSidebar = true
-  @AppStorage("accentSidebarIcons") private var accentSidebarIcons = true
+  @AppStorage("accentSidebarIcons") private var accentSidebarIcons = false
   @AppStorage("languageDetection") private var languageDetection = LanguageDetection.unlessFolder
   @AppStorage("folderDefaultLanguages") private var folderLanguageData = Data()
   private var folderLanguages: [String: String] {
@@ -182,6 +183,14 @@ struct LibraryWorkspace: View {
     return libraryDialogs(Group {
       if let snippetID {
         reader(model.ledger.entries[snippetID], catalog: catalog)
+          .navigationTitle((model.ledger.entries[snippetID]?.title ?? "片段") + " — Codefolio")
+          .onChange(of: navigation.detachedFragments[snippetID], initial: true) { _, target in
+            guard let target else { return }
+            navigation.detachedFragments[snippetID] = nil
+            if model.ledger.entries[snippetID]?.fragments.contains(where: { $0.id == target }) == true {
+              selectedFragmentID = target
+            }
+          }
       } else {
         library(selected: selected, current: current, catalog: catalog, destination: destination, searching: query.isActive)
       }
@@ -268,6 +277,7 @@ struct LibraryWorkspace: View {
           .frame(height: libraryHeaderHeight)
           .accessibilityHidden(true)
         sidebar(catalog)
+          .clipped()
       }
       .background {
         let background = palette.color(.sidebarBackground, fallback: palette.canvas)
@@ -277,20 +287,17 @@ struct LibraryWorkspace: View {
       }
       .ignoresSafeArea(.container, edges: .top)
       .toolbar(removing: .sidebarToggle)
-      .navigationSplitViewColumnWidth(min: 185, ideal: 205)
+      .navigationSplitViewColumnWidth(min: 185, ideal: 195)
     } content: {
       VStack(spacing: 0) {
-        searchHeader(catalog: catalog, results: current)
-        Divider()
-        resultMenus(count: current.count, destination: destination, searching: searching)
-          .padding(.horizontal, 10)
-          .frame(height: 29)
+        searchHeader(catalog: catalog, results: current, destination: destination, searching: searching)
         Divider()
         resultList(current, catalog: catalog, searching: searching)
+          .clipped()
       }
       .background(palette.color(.listBackground, fallback: palette.panel).opacity(usesWindowTint ? 0.88 : 1))
       .ignoresSafeArea(.container, edges: .top)
-      .navigationSplitViewColumnWidth(min: 220, ideal: 280)
+      .navigationSplitViewColumnWidth(min: 220, ideal: 232)
     } detail: {
       reader(selected, catalog: catalog)
     }
@@ -308,6 +315,7 @@ struct LibraryWorkspace: View {
             locked: lockedSnippets.contains(entry.id),
             detached: snippetID != nil,
             selectedFragment: $selectedFragmentID,
+            openFragmentWindow: snippetID == nil ? { openDetached(entry, fragmentID: $0) } : nil,
             changeLanguage: { fragmentID, name in
               guard !lockedSnippets.contains(entry.id), let current = model.ledger.entries[entry.id],
                     !current.deleted, current.fragments.contains(where: { $0.id == fragmentID }) else { return }
@@ -535,20 +543,21 @@ struct LibraryWorkspace: View {
     let tags = catalog.sorted(by: tagSort).filter { matches($0.name) }
     return List {
       if !visibleScopes.isEmpty {
-        Section("资料库") {
+        Section {
           ForEach(visibleScopes, id: \.destination) { item in
             let row = scopeRow(item.title, symbol: item.symbol, destination: item.destination)
             if item.destination == .all { row.contextMenu { addActions(parent: nil) } }
             else { row }
           }
+        } header: {
+          sidebarSectionHeader("资料库")
         }
       }
       if term.isEmpty || !folders.isEmpty {
         Section {
           ForEach(folders) { row in folderRow(row, filtering: !term.isEmpty) }
         } header: {
-          Text("文件夹").frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+          sidebarSectionHeader("文件夹")
             .contextMenu { newCollectionActions(parent: nil) }
         }
       }
@@ -563,14 +572,15 @@ struct LibraryWorkspace: View {
               }
           }
         } header: {
-          Text("智能群组").frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+          sidebarSectionHeader("智能群组")
             .contextMenu { newCollectionActions(parent: nil) }
         }
       }
       if !tags.isEmpty {
-        Section("标签") {
+        Section {
           ForEach(tags) { tagRow($0) }
+        } header: {
+          sidebarSectionHeader("标签")
         }
       }
       if !term.isEmpty && visibleScopes.isEmpty && folders.isEmpty && groups.isEmpty && tags.isEmpty {
@@ -580,9 +590,19 @@ struct LibraryWorkspace: View {
       }
     }
     .listStyle(.sidebar)
+    .environment(\.defaultMinListRowHeight, 28)
     .scrollContentBackground(.hidden)
     .contextMenu { addActions(parent: selectedFolder) }
     .safeAreaInset(edge: .bottom, spacing: 0) { sidebarFooter }
+  }
+
+  private func sidebarSectionHeader(_ title: String) -> some View {
+    Text(title)
+      .font(.caption2.weight(.medium))
+      .foregroundStyle(palette.muted)
+      .textCase(nil)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
   }
 
   private func tagRow(_ tag: LibraryTag) -> some View {
@@ -739,16 +759,14 @@ struct LibraryWorkspace: View {
     .background(palette.canvas)
   }
 
-  private func searchHeader(catalog: TagCatalog, results: [Entry]) -> some View {
-    HStack(spacing: 7) {
+  private func searchHeader(catalog: TagCatalog, results: [Entry], destination: Destination, searching: Bool) -> some View {
+    HStack(spacing: sidebarVisible ? 6 : 2) {
       if !sidebarVisible {
         chromeButton("显示侧栏", symbol: "sidebar.left", action: toggleSidebar)
-        chromeButton("快速查找", symbol: "magnifyingglass", action: openQuick)
-          .help("快速查找（⌘ K）")
       }
       HStack(spacing: 5) {
-        searchOptions
-        TextField("搜索内容…", text: $search)
+        searchOptions(count: results.count, destination: destination, searching: searching)
+        TextField("搜索…", text: $search)
           .textFieldStyle(.plain)
           .focused($searchFocused)
           .accessibilityLabel("搜索片段内容")
@@ -765,28 +783,30 @@ struct LibraryWorkspace: View {
             .buttonStyle(.plain).help("清空搜索")
         }
       }
-      .padding(.leading, 5)
-      .padding(.trailing, 8)
+      .padding(.trailing, 4)
       .frame(height: 28)
-      .background(searchFocused ? palette.canvas : .clear, in: RoundedRectangle(cornerRadius: 5))
-      .overlay {
-        if searchFocused {
-          RoundedRectangle(cornerRadius: 5).strokeBorder(palette.line).allowsHitTesting(false)
-        }
-      }
       .popover(isPresented: $showSearchFilters, arrowEdge: .top) {
         LibraryFilterPicker(choices: filterChoices(catalog: catalog), insert: insertFilter)
       }
-      chromeButton("新建片段", symbol: "plus") { createSnippet() }
-        .help("新建片段（⌘ N）")
+      Button { createSnippet() } label: {
+        Image(systemName: "plus")
+          .font(.system(size: 15, weight: .medium))
+          .foregroundStyle(palette.muted)
+          .frame(width: 28, height: 28)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .help("新建片段（⌘ N）")
+      .accessibilityLabel("新建片段")
     }
-    .padding(.horizontal, 10)
-    .padding(.leading, sidebarVisible ? 0 : 86)
+    .padding(.trailing, 8)
+    .padding(.leading, sidebarVisible ? 7 : 84)
     .frame(height: libraryHeaderHeight)
   }
 
-  private var searchOptions: some View {
-    Menu {
+  private func searchOptions(count: Int, destination: Destination, searching: Bool) -> some View {
+    let countLabel = "\(scopeTitle(destination)) · \(count.formatted()) 项"
+    return Menu {
       Button("插入过滤条件…") { showSearchFilters = true }
       Section("搜索选项") {
         Toggle("仅搜索选定边栏类别", isOn: $currentCategoryOnly)
@@ -795,6 +815,11 @@ struct LibraryWorkspace: View {
         Toggle("按相关度排序", isOn: $sortByRelevance)
       }
       Button("搜索语法帮助") { showSearchHelp = true }
+      Divider()
+      Section(countLabel) {
+        Menu("排序方式") { sortActions(searching: searching) }
+        Menu("资料库操作") { libraryActions }
+      }
     } label: {
       Label("搜索选项", systemImage: "magnifyingglass")
         .labelStyle(.iconOnly)
@@ -805,8 +830,10 @@ struct LibraryWorkspace: View {
     .menuIndicator(.visible)
     .tint(palette.muted)
     .fixedSize()
-    .help("搜索选项")
+    .help("搜索选项、排序与资料库操作 · \(countLabel)")
     .accessibilityLabel("搜索选项")
+    .accessibilityHint("包含排序和资料库操作")
+    .accessibilityValue(countLabel)
   }
 
   private func filterChoices(catalog: TagCatalog) -> [LibraryFilterChoice] {
@@ -841,18 +868,37 @@ struct LibraryWorkspace: View {
     return .handled
   }
 
+  private func openDetached(_ entry: Entry, fragmentID: String? = nil) {
+    guard entry.kind == "snippet", NSApp.keyWindow?.makeFirstResponder(nil) != false else { return }
+    let target = fragmentID ?? selectedFragmentID
+    navigation.detachedFragments[entry.id] = entry.fragments.first { $0.id == target }?.id ?? entry.fragments.first?.id
+    openWindow(id: SnippetLink.windowID, value: entry.id)
+  }
+
+  private func rowHighlight(at index: Int, in rows: [Entry]) -> SnippetHighlight? {
+    guard selection.contains(rows[index].id) else { return nil }
+    let colors = rawThemeOverrides.colors
+    let inactive = windowActivity == .inactive ? colors[ThemeRole.listInactive.rawValue] : nil
+    var highlight = SnippetHighlight(custom: inactive ?? colors[ThemeRole.selected.rawValue])
+    // AppKit outlines each contiguous selection as a single group when its menu opens.
+    if index > 0 && selection.contains(rows[index - 1].id) { highlight.topRadius = 0 }
+    if index + 1 < rows.count && selection.contains(rows[index + 1].id) { highlight.bottomRadius = 0 }
+    return highlight
+  }
+
   private func resultList(_ entries: [Entry], catalog: TagCatalog, searching: Bool) -> some View {
     let reveal = revealNewSnippetID.flatMap { id in entries.contains { $0.id == id } ? id : nil }
     let revision = model.listing
+    let rows = heldResults ?? entries
+    let indexedRows = rows.indices.lazy.map { (index: $0, entry: rows[$0]) }
     return ScrollViewReader { proxy in
-      List(heldResults ?? entries, selection: $selection) { entry in
-        let selectionRole: ThemeRole = windowActivity == .inactive ? .listInactive : .selected
-        let rowSelection = selection.contains(entry.id) ? palette.interface.colors[selectionRole.rawValue] : nil
-        resultRow(entry, catalog: catalog)
-          .listRowSeparatorTint(palette.color(.itemDivider, fallback: palette.line))
-          .background {
-            if let rowSelection { RoundedRectangle(cornerRadius: 5).fill(Color(themeRGB: rowSelection)) }
-          }
+      List(indexedRows, id: \.entry.id, selection: $selection) { item in
+        let entry = item.entry
+        resultRow(entry, catalog: catalog, highlight: rowHighlight(at: item.index, in: rows))
+          .listRowSeparator(.hidden)
+          // Extend the fill through the inset list's inner padding to meet its native menu ring.
+          .listRowInsets(EdgeInsets(top: 0, leading: -6, bottom: 0, trailing: -6))
+          .listRowBackground(Color.clear)
           .tag(entry.id)
           .popover(isPresented: Binding(get: { listTagEditor == entry.id },
                                         set: { if !$0 && listTagEditor == entry.id { listTagEditor = nil } })) {
@@ -862,7 +908,10 @@ struct LibraryWorkspace: View {
             }
           }
       }
-      .listStyle(.plain)
+      .listStyle(.inset)
+      // A new snippet can replace filtered results and select its row in the same update.
+      // Keep those two table lifetimes separate without rebuilding on each keystroke.
+      .id(searching)
       .scrollContentBackground(.hidden)
       .background {
         ResultListPress(rowCount: entries.count) { index in
@@ -885,11 +934,17 @@ struct LibraryWorkspace: View {
       .onChange(of: windowActivity) { if windowActivity == .inactive { heldResults = nil } }
       .contextMenu(forSelectionType: String.self) { ids in
         snippetMenu(entries.filter { ids.contains($0.id) }, searching: searching)
+      } primaryAction: { ids in
+        guard ids.count == 1, let id = ids.first, let entry = model.ledger.entries[id] else { return }
+        openDetached(entry)
       }
-      .onChange(of: reveal, initial: true) { _, id in
-        guard let id else { return }
-        proxy.scrollTo(id)
+      .task(id: reveal) {
+        guard let id = reveal else { return }
+        // Wait until the unfiltered list is mounted, including when sorting by title.
+        await Task.yield()
+        guard !Task.isCancelled, revealNewSnippetID == id else { return }
         revealNewSnippetID = nil
+        if selection.contains(id) { proxy.scrollTo(id, anchor: .center) }
       }
       .overlay {
         if entries.isEmpty {
@@ -980,7 +1035,7 @@ struct LibraryWorkspace: View {
       if targets.count == 1, let entry = targets.first {
         Divider()
         Button("拷贝片段链接") { copyText(SnippetLink.url(for: entry.id).absoluteString) }
-        Button("在新窗口中打开") { openWindow(id: SnippetLink.windowID, value: entry.id) }
+        Button("在新窗口中打开") { openDetached(entry) }
       }
       Divider()
     }
@@ -1044,16 +1099,17 @@ struct LibraryWorkspace: View {
   }
 
   @ViewBuilder
-  private func resultRow(_ entry: Entry, catalog: TagCatalog) -> some View {
-    let tags = SnippetTags.unique(entry.tags).map(catalog.tag).filter {
-      showListTags && (tagListDisplay == .all || (tagListDisplay == .colored && $0.tint != nil))
-    }
-    let category: String? = showListCategory ? (listCategory == .folder
+  private func resultRow(_ entry: Entry, catalog: TagCatalog, highlight: SnippetHighlight?) -> some View {
+    let tags = !compactList && showListTags ? SnippetTags.unique(entry.tags).map(catalog.tag).filter {
+      tagListDisplay == .all || (tagListDisplay == .colored && $0.tint != nil)
+    } : []
+    let category: String? = showListCategory && !compactList ? (listCategory == .folder
       ? entry.folder.flatMap { model.ledger.entries[$0]?.title } ?? "未分类"
       : entry.fragments.first?.language ?? "Plain text") : nil
-    let row = LibraryResultRow(entry: entry, tags: tags, category: category, preview: resultPreview(entry.fragments),
-                               editTags: entry.deleted ? nil : { openListTagEditor(entry, targets: [entry.id]) },
-                               compact: compactList, locked: lockedSnippets.contains(entry.id))
+    let row = SnippetListRow(entry: entry, tags: tags, category: category, categoryType: listCategory,
+                             preview: resultPreview(entry.fragments), compact: compactList,
+                             locked: lockedSnippets.contains(entry.id), highlight: highlight,
+                             palette: palette)
     if entry.deleted { row }
     else {
       row.onDrag {
@@ -1095,30 +1151,6 @@ struct LibraryWorkspace: View {
     return names.filter { common.contains(SnippetTags.key($0)) }
   }
 
-  private func resultMenus(count: Int, destination: Destination, searching: Bool) -> some View {
-    HStack(spacing: 6) {
-      Menu {
-        sortActions(searching: searching)
-      } label: {
-        resultMenuLabel(searching && sortByRelevance ? "按相关度" : sortByTitle ? "按标题" : "最近修改")
-      }
-      .menuStyle(.borderlessButton)
-      .menuIndicator(.hidden)
-      .fixedSize()
-      .accessibilityLabel("排序")
-      .accessibilityValue(searching && sortByRelevance ? "按相关度" : sortByTitle ? "按标题" : "最近修改")
-
-      Spacer(minLength: 0)
-
-      Text(count.formatted())
-        .font(.caption.monospacedDigit())
-        .foregroundStyle(palette.muted)
-        .help(scopeTitle(destination))
-        .accessibilityLabel("\(scopeTitle(destination))，\(count) 个片段")
-      libraryActions
-    }
-  }
-
   @ViewBuilder
   private func sortActions(searching: Bool) -> some View {
     if searching {
@@ -1142,45 +1174,25 @@ struct LibraryWorkspace: View {
     }
   }
 
-  private func resultMenuLabel(_ title: String) -> some View {
-    HStack(spacing: 7) {
-      Text(title)
-        .font(.caption.weight(.medium))
-        .foregroundStyle(palette.ink)
-      Image(systemName: "chevron.down")
-        .font(.system(size: 8, weight: .semibold))
-        .foregroundStyle(palette.muted)
-        .accessibilityHidden(true)
-    }
-    .padding(.horizontal, 8)
-    .frame(height: 24)
-    .background(palette.canvas, in: RoundedRectangle(cornerRadius: 5))
-    .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(palette.line) }
-    .contentShape(Rectangle())
-  }
-
+  @ViewBuilder
   private var libraryActions: some View {
-    Menu {
-      Button("聚焦资料库搜索") { searchFocused = true }
-      Button(sidebarVisible ? "隐藏侧栏" : "显示侧栏", action: toggleSidebar)
-      Divider()
-      Button("从剪贴板新建", action: createFromClipboard)
-      Divider()
-      Button("导入资料库备份…") { BackupFile.openPanel(completion: importBackupFile) }.disabled(loadingBackup)
-      Button("导出资料库备份…", action: exportBackup).disabled(exportingBackup)
-      Divider()
-      Button("立即同步") { Task { await model.sync(force: true) } }
-        .disabled(model.busy || !model.hasSyncConnection)
-      Button("同步与备份 · \(model.status)") {
-        navigation.settingsPage = "data"
-        openSettings()
-      }
-    } label: { Image(systemName: "ellipsis.circle") }
-    .menuStyle(.borderlessButton)
-    .menuIndicator(.hidden)
-    .fixedSize()
-    .help("资料库操作")
-    .accessibilityLabel("资料库操作")
+    Button("聚焦资料库搜索") { searchFocused = true }
+    if !sidebarVisible {
+      Button("快速查找（⌘ K）", action: openQuick)
+    }
+    Button(sidebarVisible ? "隐藏侧栏" : "显示侧栏", action: toggleSidebar)
+    Divider()
+    Button("从剪贴板新建", action: createFromClipboard)
+    Divider()
+    Button("导入资料库备份…") { BackupFile.openPanel(completion: importBackupFile) }.disabled(loadingBackup)
+    Button("导出资料库备份…", action: exportBackup).disabled(exportingBackup)
+    Divider()
+    Button("立即同步") { Task { await model.sync(force: true) } }
+      .disabled(model.busy || !model.hasSyncConnection)
+    Button("同步与备份 · \(model.status)") {
+      navigation.settingsPage = "data"
+      openSettings()
+    }
   }
 
   private func toggleSidebar() {
@@ -1215,28 +1227,41 @@ struct LibraryWorkspace: View {
   private func scopeRow(_ title: String, symbol: String, destination: Destination,
                         count: Int? = nil, color: Color? = nil, targeting: Bool = false) -> some View {
     let active = scope == destination
+    let inactiveColor = windowActivity == .inactive && active && !targeting
+      ? rawThemeOverrides.colors[ThemeRole.sidebarInactive.rawValue].map { SnippetHighlight(custom: $0) } : nil
+    let sidebarFill: Color = {
+      if targeting { return palette.accent.opacity(0.26) }
+      guard active else { return .clear }
+      if let inactiveColor { return inactiveColor.fill }
+      return palette.ink.opacity(scheme == .dark ? 0.13 : 0.10)
+    }()
     return Button {
       scope = destination
     } label: {
-      HStack(spacing: 8) {
-        Image(systemName: symbol).frame(width: 16)
-          .foregroundStyle(color ?? (sidebarIconColor ? palette.accent : palette.muted))
-        Text(title).lineLimit(1).foregroundStyle(active ? palette.accent : palette.ink)
+      HStack(spacing: 9) {
+        Image(systemName: symbol)
+          .font(.system(size: 16, weight: .medium))
+          .frame(width: 20)
+          .foregroundStyle(inactiveColor?.text ?? color ?? (sidebarIconColor ? palette.accent : palette.ink.opacity(0.8)))
+        Text(title)
+          .font(.system(size: 13, weight: active ? .semibold : .regular))
+          .lineLimit(1)
+          .foregroundStyle(inactiveColor?.text ?? (active ? palette.ink : palette.ink.opacity(0.92)))
         Spacer(minLength: 0)
         if let count {
-          Text(count.formatted()).font(.caption2.monospacedDigit()).foregroundStyle(palette.muted)
+          Text(count.formatted()).font(.caption2.monospacedDigit()).foregroundStyle(inactiveColor?.text ?? palette.muted)
         }
       }
-      .frame(minHeight: 27)
-      .padding(.horizontal, 7)
-      .background(targeting ? palette.accent.opacity(0.26) : active
-                  ? (windowActivity == .inactive ? palette.color(.sidebarInactive, fallback: palette.selection) : palette.selection)
-                  : .clear, in: RoundedRectangle(cornerRadius: 5))
+      .frame(minHeight: 28)
+      .padding(.horizontal, 8)
+      .background {
+        RoundedRectangle(cornerRadius: 8).fill(sidebarFill).padding(.horizontal, -6)
+      }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(active ? .isSelected : [])
-    .listRowInsets(EdgeInsets(top: 0, leading: 5, bottom: 0, trailing: 5))
+    .listRowInsets(EdgeInsets())
   }
 
   private var expandedFolders: Set<String> {
@@ -1269,7 +1294,7 @@ struct LibraryWorkspace: View {
                color: sidebarIconColor ? Color(nsColor: .systemBlue) : palette.muted)
     }
     .padding(.leading, CGFloat(row.depth) * 16)
-    .listRowInsets(EdgeInsets(top: 0, leading: 3, bottom: 0, trailing: 5))
+    .listRowInsets(EdgeInsets())
     .contextMenu {
       addActions(parent: item.id)
       Menu("默认语言") {
@@ -1381,6 +1406,8 @@ struct LibraryWorkspace: View {
 
 @MainActor
 final class WorkspaceNavigation: ObservableObject {
+  // A window is identified by its snippet. Consume each tab request on first render or reuse.
+  @Published var detachedFragments: [String: String] = [:]
   @Published var entryID: String?
   @Published var tagID: String?
   @Published var settingsPage = "general"
@@ -1434,14 +1461,151 @@ private struct ResultListPress: NSViewRepresentable {
   }
 }
 
+// Keep native context rings and use the theme for the selected row fill.
+// Resolve the owning table from inside the row, never from sibling lists in the window.
+private struct SnippetSelectionStyle: NSViewRepresentable {
+  final class Anchor: NSView {
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      guard window != nil, let table = enclosingScrollView?.documentView as? NSTableView,
+            isDescendant(of: table), table.selectionHighlightStyle != .none else { return }
+      // Do not mutate the table while AppKit is installing or recycling a cell.
+      DispatchQueue.main.async { [weak self, weak table] in
+        guard let self, let table, self.isDescendant(of: table),
+              table.selectionHighlightStyle != .none else { return }
+        table.selectionHighlightStyle = .none
+      }
+    }
+  }
+
+  func makeNSView(context: Context) -> Anchor { Anchor() }
+  func updateNSView(_ view: Anchor, context: Context) {}
+}
+
+private struct SnippetHighlight {
+  let fill: Color
+  let text: Color
+  var topRadius: CGFloat = 9
+  var bottomRadius: CGFloat = 9
+
+  init(custom: UInt32?) {
+    guard let rgb = custom else {
+      fill = Color(nsColor: .selectedContentBackgroundColor)
+      text = Color(nsColor: .alternateSelectedControlTextColor)
+      return
+    }
+    fill = Color(themeRGB: rgb)
+    text = Color.contrastingText(on: rgb)
+  }
+}
+
+private struct SnippetListRow: View {
+  let entry: Entry
+  let tags: [LibraryTag]
+  let category: String?
+  let categoryType: SnippetListCategory
+  let preview: String?
+  let compact: Bool
+  let locked: Bool
+  let highlight: SnippetHighlight?
+  let palette: WorkspacePalette
+
+  private var secondary: Color { highlight?.text.opacity(0.9) ?? palette.ink.opacity(0.7) }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 5) {
+        Text(entry.title)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(highlight?.text ?? palette.ink)
+          .lineLimit(1)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        if locked {
+          Image(systemName: "lock.fill").foregroundStyle(secondary).accessibilityLabel("已锁定编辑")
+        }
+        if entry.isPinned || entry.starred {
+          Image(systemName: entry.isPinned ? "pin.fill" : "star.fill")
+            .foregroundStyle(highlight?.text ?? palette.accent)
+            .accessibilityLabel(entry.isPinned ? "已置顶" : "已收藏")
+        }
+        if compact { dateLabel }
+      }
+      .font(.caption2)
+      if !compact {
+        if let preview, !preview.isEmpty {
+          Text(preview.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            .font(.system(size: 12)).foregroundStyle(secondary).lineLimit(2)
+        }
+        if !tags.isEmpty {
+          ViewThatFits(in: .horizontal) {
+            tagLine(limit: 3).fixedSize()
+            tagLine(limit: 2).fixedSize()
+            tagLine(limit: 1)
+          }
+        }
+        HStack(spacing: 5) {
+          if let category {
+            Image(systemName: categoryType == .folder ? "folder" : "chevron.left.forwardslash.chevron.right")
+              .accessibilityHidden(true)
+            Text(category).lineLimit(1)
+          }
+          Spacer(minLength: 3)
+          dateLabel
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(secondary)
+      }
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, compact ? 0 : 9)
+    .frame(maxWidth: .infinity, minHeight: compact ? 32 : 58, alignment: .leading)
+    .background {
+      if let highlight {
+        UnevenRoundedRectangle(topLeadingRadius: highlight.topRadius,
+                               bottomLeadingRadius: highlight.bottomRadius,
+                               bottomTrailingRadius: highlight.bottomRadius,
+                               topTrailingRadius: highlight.topRadius)
+          .fill(highlight.fill)
+          .background { SnippetSelectionStyle().allowsHitTesting(false).accessibilityHidden(true) }
+      }
+    }
+    .contentShape(Rectangle())
+  }
+
+  @ViewBuilder
+  private var dateLabel: some View {
+    if let date = entry.localDate {
+      Text(date, format: .verbatim("\(year: .defaultDigits)/\(month: .twoDigits)/\(day: .twoDigits)",
+                                   timeZone: .autoupdatingCurrent, calendar: Calendar(identifier: .gregorian)))
+        .font(.system(size: 11).monospacedDigit())
+        .foregroundStyle(secondary)
+        .fixedSize()
+    }
+  }
+
+  private func tagLine(limit: Int) -> some View {
+    HStack(spacing: 4) {
+      ForEach(tags.prefix(limit)) { tag in
+        HStack(spacing: 4) {
+          if let tint = tag.tint { Circle().fill(tint.color).frame(width: 6, height: 6) }
+          Text(tag.name).lineLimit(1)
+        }
+        .foregroundStyle(highlight?.text ?? palette.ink)
+        .padding(.horizontal, 5).frame(height: 16)
+        .background(highlight?.text.opacity(0.16) ?? (tag.tint?.color ?? palette.ink).opacity(0.1),
+                    in: RoundedRectangle(cornerRadius: 4))
+      }
+      if tags.count > limit {
+        Text("+\(tags.count - limit)").foregroundStyle(secondary).fixedSize()
+      }
+    }
+    .font(.system(size: 11))
+  }
+}
+
+// The menu bar assistant uses a shorter, icon-led row.
 struct LibraryResultRow: View {
   let entry: Entry
-  var tags: [LibraryTag]? = nil
-  var category: String?
-  var preview: String?
-  var editTags: (() -> Void)? = nil
-  var compact = false
-  var locked = false
   @Environment(\.colorScheme) private var scheme
   @Environment(\.editorTheme) private var theme
 
@@ -1451,34 +1615,14 @@ struct LibraryResultRow: View {
       Image(systemName: entry.fragments.first?.language == "Markdown" ? "doc.text" : "chevron.left.forwardslash.chevron.right")
         .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(palette.accent)
-        .frame(width: compact ? 22 : 27, height: compact ? 22 : 27)
+        .frame(width: 27, height: 27)
         .background(palette.selection, in: RoundedRectangle(cornerRadius: 6))
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 3) {
         Text(entry.title).font(.callout.weight(.semibold)).lineLimit(1)
-        if !compact, let label = tags == nil ? entry.subtitle : category {
-          Text(label).font(.caption2).foregroundStyle(palette.muted).lineLimit(1)
-        }
-        if !compact, let preview, !preview.isEmpty {
-          Text(preview.split(whereSeparator: \.isWhitespace).joined(separator: " "))
-            .font(.caption2).foregroundStyle(palette.muted).lineLimit(2)
-        }
-        if !compact, let tags, !tags.isEmpty {
-          ViewThatFits(in: .horizontal) {
-            tagLine(tags, limit: 3).fixedSize()
-            tagLine(tags, limit: 2).fixedSize()
-            tagLine(tags, limit: 1)
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .contentShape(Rectangle())
-          .onTapGesture(count: 2) { editTags?() }
-        }
+        Text(entry.subtitle).font(.caption2).foregroundStyle(palette.muted).lineLimit(1)
       }
       Spacer(minLength: 4)
-      if locked {
-        Image(systemName: "lock.fill").font(.caption2).foregroundStyle(palette.muted)
-          .accessibilityLabel("已锁定编辑")
-      }
       if entry.isPinned {
         Image(systemName: "pin.fill").font(.caption2).foregroundStyle(palette.accent)
           .accessibilityLabel("已置顶")
@@ -1491,19 +1635,7 @@ struct LibraryResultRow: View {
           .font(.caption2.monospacedDigit()).foregroundStyle(palette.muted)
       }
     }
-    .frame(minHeight: compact ? 27 : 43)
+    .frame(minHeight: 43)
     .padding(.horizontal, 4)
-    .padding(.vertical, !compact && tags?.isEmpty == false ? 3 : 0)
-  }
-
-  private func tagLine(_ tags: [LibraryTag], limit: Int) -> some View {
-    HStack(spacing: 4) {
-      ForEach(tags.prefix(limit)) { TagChip(tag: $0) }
-      if tags.count > limit {
-        Text("+\(tags.count - limit)").font(.caption2)
-          .foregroundStyle(WorkspacePalette(scheme: scheme, interface: theme?.overrides ?? ThemeInterface()).muted)
-          .fixedSize()
-      }
-    }
   }
 }

@@ -10,7 +10,9 @@ struct ThemeAdvancedSettings: View {
   @State private var tab = Page.general
   @State private var draft: EditorTheme
   @State private var information = ""
-  private var palette: WorkspacePalette { WorkspacePalette(scheme: scheme) }
+  private var palette: WorkspacePalette {
+    WorkspacePalette(scheme: scheme, interface: draft.displayResolved().overrides)
+  }
 
   init(theme: EditorTheme, defaultIcons: Bool, defaultTranslucent: Bool, save: @escaping (EditorTheme) -> Void) {
     self.theme = theme
